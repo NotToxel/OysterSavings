@@ -1,4 +1,5 @@
 import { get } from 'svelte/store';
+import { BUS_DAILY_CAP, BUS_SINGLE_FARE } from './fareRates';
 import { parseCSV } from '../engine/csvParser';
 import { filterJourneys } from '../engine/journeyFilter';
 import { classifyAll } from '../engine/journeyClassifier';
@@ -48,7 +49,7 @@ function processDayJourneys(
     }
   }
   
-  let dailyCap = 5.25; // Bus daily cap is the default
+  let dailyCap = BUS_DAILY_CAP;
   let zoneRangeStr = '';
   
   if (hasRail) {
@@ -162,15 +163,15 @@ export function generateDemoCSV(profileId: string = 'sarah'): string {
       // Annual leave week (Week 11)
       if (weekNum === 11) {
         if (dayVal === 0) {
-          dayJourneys.push({ startTime: "14:00", endTime: "14:20", journeyAction: "Bus journey, route 93", baseCharge: 1.75, isBus: true, zones: [], note: "" });
+          dayJourneys.push({ startTime: "14:00", endTime: "14:20", journeyAction: "Bus journey, route 93", baseCharge: BUS_SINGLE_FARE, isBus: true, zones: [], note: "" });
         }
       }
       // Sick week (Week 4)
       else if (weekNum === 4) {
         if (dayVal === 3) {
-          dayJourneys.push({ startTime: "12:10", endTime: "12:25", journeyAction: "Bus journey, route 93", baseCharge: 1.75, isBus: true, zones: [], note: "" });
+          dayJourneys.push({ startTime: "12:10", endTime: "12:25", journeyAction: "Bus journey, route 93", baseCharge: BUS_SINGLE_FARE, isBus: true, zones: [], note: "" });
         } else if (dayVal === 6) {
-          dayJourneys.push({ startTime: "15:00", endTime: "15:20", journeyAction: "Bus journey, route 93", baseCharge: 1.75, isBus: true, zones: [], note: "" });
+          dayJourneys.push({ startTime: "15:00", endTime: "15:20", journeyAction: "Bus journey, route 93", baseCharge: BUS_SINGLE_FARE, isBus: true, zones: [], note: "" });
         }
       }
       // Bank Holiday week (Week 7)
@@ -182,9 +183,9 @@ export function generateDemoCSV(profileId: string = 'sarah'): string {
           dayJourneys.push({ startTime: "08:15", endTime: "08:48", journeyAction: "Wimbledon to Bank", baseCharge: 3.90, isBus: false, zones: [1, 3], note: "" });
           dayJourneys.push({ startTime: "17:45", endTime: "18:18", journeyAction: "Bank to Wimbledon", baseCharge: 3.90, isBus: false, zones: [1, 3], note: "" });
         } else if (dayVal === 3) { // WFH Wed
-          dayJourneys.push({ startTime: "12:10", endTime: "12:25", journeyAction: "Bus journey, route 93", baseCharge: 1.75, isBus: true, zones: [], note: "" });
-          dayJourneys.push({ startTime: "12:45", endTime: "12:58", journeyAction: "Bus journey, route 164", baseCharge: 1.75, isBus: true, zones: [], note: "" });
-          dayJourneys.push({ startTime: "16:30", endTime: "16:50", journeyAction: "Bus journey, route 93", baseCharge: 1.75, isBus: true, zones: [], note: "" });
+          dayJourneys.push({ startTime: "12:10", endTime: "12:25", journeyAction: "Bus journey, route 93", baseCharge: BUS_SINGLE_FARE, isBus: true, zones: [], note: "" });
+          dayJourneys.push({ startTime: "12:45", endTime: "12:58", journeyAction: "Bus journey, route 164", baseCharge: BUS_SINGLE_FARE, isBus: true, zones: [], note: "" });
+          dayJourneys.push({ startTime: "16:30", endTime: "16:50", journeyAction: "Bus journey, route 93", baseCharge: BUS_SINGLE_FARE, isBus: true, zones: [], note: "" });
         } else if (dayVal === 5) { // Friday
           dayJourneys.push({ startTime: "08:15", endTime: "08:48", journeyAction: "Wimbledon to Bank", baseCharge: 3.90, isBus: false, zones: [1, 3], note: "" });
           dayJourneys.push({ startTime: "22:30", endTime: "23:05", journeyAction: "Leicester Square to Wimbledon", baseCharge: 3.30, isBus: false, zones: [1, 3], note: "" });
@@ -210,11 +211,11 @@ export function generateDemoCSV(profileId: string = 'sarah'): string {
             dayJourneys.push({ startTime: "11:30", endTime: "11:45", journeyAction: "Bank to Euston", baseCharge: 3.00, isBus: false, zones: [1], note: "" });
             dayJourneys.push({ startTime: "13:15", endTime: "13:40", journeyAction: "Euston to Richmond", baseCharge: 3.60, isBus: false, zones: [1, 4], note: "" });
             dayJourneys.push({ startTime: "15:30", endTime: "15:58", journeyAction: "Richmond to Wimbledon", baseCharge: 2.30, isBus: false, zones: [3, 4], note: "" });
-            dayJourneys.push({ startTime: "18:00", endTime: "18:15", journeyAction: "Bus journey, route 93", baseCharge: 1.75, isBus: true, zones: [], note: "" });
+            dayJourneys.push({ startTime: "18:00", endTime: "18:15", journeyAction: "Bus journey, route 93", baseCharge: BUS_SINGLE_FARE, isBus: true, zones: [], note: "" });
           } else {
-            dayJourneys.push({ startTime: "12:10", endTime: "12:25", journeyAction: "Bus journey, route 93", baseCharge: 1.75, isBus: true, zones: [], note: "" });
-            dayJourneys.push({ startTime: "12:45", endTime: "12:58", journeyAction: "Bus journey, route 164", baseCharge: 1.75, isBus: true, zones: [], note: "" });
-            dayJourneys.push({ startTime: "16:30", endTime: "16:50", journeyAction: "Bus journey, route 93", baseCharge: 1.75, isBus: true, zones: [], note: "" });
+            dayJourneys.push({ startTime: "12:10", endTime: "12:25", journeyAction: "Bus journey, route 93", baseCharge: BUS_SINGLE_FARE, isBus: true, zones: [], note: "" });
+            dayJourneys.push({ startTime: "12:45", endTime: "12:58", journeyAction: "Bus journey, route 164", baseCharge: BUS_SINGLE_FARE, isBus: true, zones: [], note: "" });
+            dayJourneys.push({ startTime: "16:30", endTime: "16:50", journeyAction: "Bus journey, route 93", baseCharge: BUS_SINGLE_FARE, isBus: true, zones: [], note: "" });
           }
         }
         // Friday
@@ -239,7 +240,7 @@ export function generateDemoCSV(profileId: string = 'sarah'): string {
         }
         // Sunday
         else if (dayVal === 0) {
-          dayJourneys.push({ startTime: "14:00", endTime: "14:20", journeyAction: "Bus journey, route 93", baseCharge: 1.75, isBus: true, zones: [], note: "" });
+          dayJourneys.push({ startTime: "14:00", endTime: "14:20", journeyAction: "Bus journey, route 93", baseCharge: BUS_SINGLE_FARE, isBus: true, zones: [], note: "" });
         }
       }
       
@@ -258,8 +259,8 @@ export function generateDemoCSV(profileId: string = 'sarah'): string {
       // Sick week (Week 5)
       else if (weekNum === 5) {
         if (dayVal === 5) { // local bus GP
-          dayJourneys.push({ startTime: "11:00", endTime: "11:15", journeyAction: "Bus journey, route 29", baseCharge: 1.75, isBus: true, zones: [], note: "" });
-          dayJourneys.push({ startTime: "12:00", endTime: "12:15", journeyAction: "Bus journey, route 29", baseCharge: 1.75, isBus: true, zones: [], note: "" });
+          dayJourneys.push({ startTime: "11:00", endTime: "11:15", journeyAction: "Bus journey, route 29", baseCharge: BUS_SINGLE_FARE, isBus: true, zones: [], note: "" });
+          dayJourneys.push({ startTime: "12:00", endTime: "12:15", journeyAction: "Bus journey, route 29", baseCharge: BUS_SINGLE_FARE, isBus: true, zones: [], note: "" });
         }
       }
       // Bank Holiday week (Week 8)
@@ -278,7 +279,7 @@ export function generateDemoCSV(profileId: string = 'sarah'): string {
         if (dayVal >= 1 && dayVal <= 5) {
           // WFH variation on Wed of Week 2
           if (weekNum === 2 && dayVal === 3) {
-            dayJourneys.push({ startTime: "12:30", endTime: "12:45", journeyAction: "Bus journey, route 29", baseCharge: 1.75, isBus: true, zones: [], note: "" });
+            dayJourneys.push({ startTime: "12:30", endTime: "12:45", journeyAction: "Bus journey, route 29", baseCharge: BUS_SINGLE_FARE, isBus: true, zones: [], note: "" });
           } else {
             dayJourneys.push({ startTime: "08:30", endTime: "08:55", journeyAction: "Finsbury Park to Oxford Circus", baseCharge: 3.60, isBus: false, zones: [1, 2], note: "" });
             
@@ -287,7 +288,7 @@ export function generateDemoCSV(profileId: string = 'sarah'): string {
               dayJourneys.push({ startTime: "18:30", endTime: "18:42", journeyAction: "Highbury & Islington to Hackney Central [London Overground]", baseCharge: 2.20, isBus: false, zones: [2], note: "" });
               dayJourneys.push({ startTime: "21:30", endTime: "21:42", journeyAction: "Hackney Central [London Overground] to Finsbury Park", baseCharge: 2.20, isBus: false, zones: [2], note: "" });
             } else if (dayVal === 2) { // Tuesday lunch bus
-              dayJourneys.push({ startTime: "12:30", endTime: "12:45", journeyAction: "Bus journey, route 73", baseCharge: 1.75, isBus: true, zones: [], note: "" });
+              dayJourneys.push({ startTime: "12:30", endTime: "12:45", journeyAction: "Bus journey, route 73", baseCharge: BUS_SINGLE_FARE, isBus: true, zones: [], note: "" });
               dayJourneys.push({ startTime: "17:30", endTime: "17:55", journeyAction: "Oxford Circus to Finsbury Park", baseCharge: 3.60, isBus: false, zones: [1, 2], note: "" });
             } else if (dayVal === 5 && weekNum === 9) { // Week 9 Friday: Penalty
               currentBalance.val -= 9.40;
@@ -323,13 +324,13 @@ export function generateDemoCSV(profileId: string = 'sarah'): string {
       // Annual leave week (Week 6)
       if (weekNum === 6) {
         if (dayVal === 0) { // return Sunday bus ride
-          dayJourneys.push({ startTime: "18:30", endTime: "18:45", journeyAction: "Bus journey, route K3", baseCharge: 1.75, isBus: true, zones: [], note: "" });
+          dayJourneys.push({ startTime: "18:30", endTime: "18:45", journeyAction: "Bus journey, route K3", baseCharge: BUS_SINGLE_FARE, isBus: true, zones: [], note: "" });
         }
       }
       // Sick week (Week 9)
       else if (weekNum === 9) {
         if (dayVal === 2) {
-          dayJourneys.push({ startTime: "14:00", endTime: "14:15", journeyAction: "Bus journey, route K3", baseCharge: 1.75, isBus: true, zones: [], note: "" });
+          dayJourneys.push({ startTime: "14:00", endTime: "14:15", journeyAction: "Bus journey, route K3", baseCharge: BUS_SINGLE_FARE, isBus: true, zones: [], note: "" });
         }
       }
       // Bank Holiday week (Week 11)
@@ -338,20 +339,20 @@ export function generateDemoCSV(profileId: string = 'sarah'): string {
           dayJourneys.push({ startTime: "10:30", endTime: "10:55", journeyAction: "Surbiton [National Rail] to Waterloo [National Rail]", baseCharge: 5.20, isBus: false, zones: [1, 6], note: "" });
           dayJourneys.push({ startTime: "18:00", endTime: "18:25", journeyAction: "Waterloo [National Rail] to Surbiton [National Rail]", baseCharge: 5.20, isBus: false, zones: [1, 6], note: "" });
         } else if (dayVal >= 2 && dayVal <= 4) { // Tue-Thu commute
-          dayJourneys.push({ startTime: "07:20", endTime: "07:30", journeyAction: "Bus journey, route 465", baseCharge: 1.75, isBus: true, zones: [], note: "" });
-          dayJourneys.push({ startTime: "07:35", endTime: "07:42", journeyAction: "Bus journey, route K3", baseCharge: 1.75, isBus: true, zones: [], note: "" });
+          dayJourneys.push({ startTime: "07:20", endTime: "07:30", journeyAction: "Bus journey, route 465", baseCharge: BUS_SINGLE_FARE, isBus: true, zones: [], note: "" });
+          dayJourneys.push({ startTime: "07:35", endTime: "07:42", journeyAction: "Bus journey, route K3", baseCharge: BUS_SINGLE_FARE, isBus: true, zones: [], note: "" });
           dayJourneys.push({ startTime: "08:00", endTime: "08:25", journeyAction: "Surbiton [National Rail] to Waterloo [National Rail]", baseCharge: 8.50, isBus: false, zones: [1, 6], note: "" });
           dayJourneys.push({ startTime: "17:45", endTime: "18:10", journeyAction: "Waterloo [National Rail] to Surbiton [National Rail]", baseCharge: 8.50, isBus: false, zones: [1, 6], note: "" });
-          dayJourneys.push({ startTime: "18:30", endTime: "18:40", journeyAction: "Bus journey, route K3", baseCharge: 1.75, isBus: true, zones: [], note: "" });
-          dayJourneys.push({ startTime: "18:50", endTime: "19:00", journeyAction: "Bus journey, route 465", baseCharge: 1.75, isBus: true, zones: [], note: "" });
+          dayJourneys.push({ startTime: "18:30", endTime: "18:40", journeyAction: "Bus journey, route K3", baseCharge: BUS_SINGLE_FARE, isBus: true, zones: [], note: "" });
+          dayJourneys.push({ startTime: "18:50", endTime: "19:00", journeyAction: "Bus journey, route 465", baseCharge: BUS_SINGLE_FARE, isBus: true, zones: [], note: "" });
         }
       }
       // Regular weeks
       else {
         // Mon-Thu: commute
         if (dayVal >= 1 && dayVal <= 4) {
-          dayJourneys.push({ startTime: "07:20", endTime: "07:30", journeyAction: "Bus journey, route 465", baseCharge: 1.75, isBus: true, zones: [], note: "" });
-          dayJourneys.push({ startTime: "07:35", endTime: "07:42", journeyAction: "Bus journey, route K3", baseCharge: 1.75, isBus: true, zones: [], note: "" });
+          dayJourneys.push({ startTime: "07:20", endTime: "07:30", journeyAction: "Bus journey, route 465", baseCharge: BUS_SINGLE_FARE, isBus: true, zones: [], note: "" });
+          dayJourneys.push({ startTime: "07:35", endTime: "07:42", journeyAction: "Bus journey, route K3", baseCharge: BUS_SINGLE_FARE, isBus: true, zones: [], note: "" });
           
           if (weekNum === 3 && dayVal === 3) { // Week 3 Wednesday: travel to Vauxhall instead
             dayJourneys.push({ startTime: "08:00", endTime: "08:20", journeyAction: "Surbiton [National Rail] to Vauxhall [National Rail]", baseCharge: 5.20, isBus: false, zones: [2, 6], note: "" });
@@ -361,8 +362,8 @@ export function generateDemoCSV(profileId: string = 'sarah'): string {
             dayJourneys.push({ startTime: "17:45", endTime: "18:10", journeyAction: "Waterloo [National Rail] to Surbiton [National Rail]", baseCharge: 8.50, isBus: false, zones: [1, 6], note: "" });
           }
           
-          dayJourneys.push({ startTime: "18:30", endTime: "18:40", journeyAction: "Bus journey, route K3", baseCharge: 1.75, isBus: true, zones: [], note: "" });
-          dayJourneys.push({ startTime: "18:50", endTime: "19:00", journeyAction: "Bus journey, route 465", baseCharge: 1.75, isBus: true, zones: [], note: "" });
+          dayJourneys.push({ startTime: "18:30", endTime: "18:40", journeyAction: "Bus journey, route K3", baseCharge: BUS_SINGLE_FARE, isBus: true, zones: [], note: "" });
+          dayJourneys.push({ startTime: "18:50", endTime: "19:00", journeyAction: "Bus journey, route 465", baseCharge: BUS_SINGLE_FARE, isBus: true, zones: [], note: "" });
         }
         // Friday: WFH local rail
         else if (dayVal === 5) {
@@ -384,14 +385,14 @@ export function generateDemoCSV(profileId: string = 'sarah'): string {
       // Annual leave week (Week 7)
       if (weekNum === 7) {
         if (dayVal === 0) {
-          dayJourneys.push({ startTime: "19:00", endTime: "19:15", journeyAction: "Bus journey, route 343", baseCharge: 1.75, isBus: true, zones: [], note: "" });
+          dayJourneys.push({ startTime: "19:00", endTime: "19:15", journeyAction: "Bus journey, route 343", baseCharge: BUS_SINGLE_FARE, isBus: true, zones: [], note: "" });
         }
       }
       // Sick week (Week 4)
       else if (weekNum === 4) {
         if (dayVal === 4) { // Thursday GP GP GP
-          dayJourneys.push({ startTime: "11:00", endTime: "11:15", journeyAction: "Bus journey, route 343", baseCharge: 1.75, isBus: true, zones: [], note: "" });
-          dayJourneys.push({ startTime: "12:00", endTime: "12:15", journeyAction: "Bus journey, route 343", baseCharge: 1.75, isBus: true, zones: [], note: "" });
+          dayJourneys.push({ startTime: "11:00", endTime: "11:15", journeyAction: "Bus journey, route 343", baseCharge: BUS_SINGLE_FARE, isBus: true, zones: [], note: "" });
+          dayJourneys.push({ startTime: "12:00", endTime: "12:15", journeyAction: "Bus journey, route 343", baseCharge: BUS_SINGLE_FARE, isBus: true, zones: [], note: "" });
         }
       }
       // Regular and variation weeks
@@ -402,20 +403,20 @@ export function generateDemoCSV(profileId: string = 'sarah'): string {
         // Hospitality shift days (Wed-Sun)
         if (isOvertimeMon || (dayVal === 3 || dayVal === 4 || dayVal === 5 || dayVal === 6 || dayVal === 0) && !isSickFri) {
           // Outbound
-          dayJourneys.push({ startTime: "11:00", endTime: "11:20", journeyAction: "Bus journey, route 343", baseCharge: 1.75, isBus: true, zones: [], note: "" });
-          dayJourneys.push({ startTime: "11:30", endTime: "11:45", journeyAction: "Bus journey, route 12", baseCharge: 1.75, isBus: true, zones: [], note: "" });
+          dayJourneys.push({ startTime: "11:00", endTime: "11:20", journeyAction: "Bus journey, route 343", baseCharge: BUS_SINGLE_FARE, isBus: true, zones: [], note: "" });
+          dayJourneys.push({ startTime: "11:30", endTime: "11:45", journeyAction: "Bus journey, route 12", baseCharge: BUS_SINGLE_FARE, isBus: true, zones: [], note: "" });
           
           // Friday/Saturday Cap Hit variation
           if (dayVal === 5 || dayVal === 6) {
-            dayJourneys.push({ startTime: "14:00", endTime: "14:20", journeyAction: "Bus journey, route 12", baseCharge: 1.75, isBus: true, zones: [], note: "" });
-            dayJourneys.push({ startTime: "14:40", endTime: "14:55", journeyAction: "Bus journey, route 148", baseCharge: 1.75, isBus: true, zones: [], note: "" });
-            dayJourneys.push({ startTime: "16:30", endTime: "16:50", journeyAction: "Bus journey, route 148", baseCharge: 1.75, isBus: true, zones: [], note: "" });
-            dayJourneys.push({ startTime: "18:00", endTime: "18:15", journeyAction: "Bus journey, route 12", baseCharge: 1.75, isBus: true, zones: [], note: "" });
+            dayJourneys.push({ startTime: "14:00", endTime: "14:20", journeyAction: "Bus journey, route 12", baseCharge: BUS_SINGLE_FARE, isBus: true, zones: [], note: "" });
+            dayJourneys.push({ startTime: "14:40", endTime: "14:55", journeyAction: "Bus journey, route 148", baseCharge: BUS_SINGLE_FARE, isBus: true, zones: [], note: "" });
+            dayJourneys.push({ startTime: "16:30", endTime: "16:50", journeyAction: "Bus journey, route 148", baseCharge: BUS_SINGLE_FARE, isBus: true, zones: [], note: "" });
+            dayJourneys.push({ startTime: "18:00", endTime: "18:15", journeyAction: "Bus journey, route 12", baseCharge: BUS_SINGLE_FARE, isBus: true, zones: [], note: "" });
           }
           
           // Return
-          dayJourneys.push({ startTime: "23:00", endTime: "23:20", journeyAction: "Bus journey, route 12", baseCharge: 1.75, isBus: true, zones: [], note: "" });
-          dayJourneys.push({ startTime: "23:35", endTime: "23:50", journeyAction: "Bus journey, route 343", baseCharge: 1.75, isBus: true, zones: [], note: "" });
+          dayJourneys.push({ startTime: "23:00", endTime: "23:20", journeyAction: "Bus journey, route 12", baseCharge: BUS_SINGLE_FARE, isBus: true, zones: [], note: "" });
+          dayJourneys.push({ startTime: "23:35", endTime: "23:50", journeyAction: "Bus journey, route 343", baseCharge: BUS_SINGLE_FARE, isBus: true, zones: [], note: "" });
         }
         // Thursday: Overground trip to Canada Water
         else if (dayVal === 4) {
@@ -424,7 +425,7 @@ export function generateDemoCSV(profileId: string = 'sarah'): string {
         }
         // Monday local shopping
         else if (dayVal === 1) {
-          dayJourneys.push({ startTime: "15:00", endTime: "15:15", journeyAction: "Bus journey, route 343", baseCharge: 1.75, isBus: true, zones: [], note: "" });
+          dayJourneys.push({ startTime: "15:00", endTime: "15:15", journeyAction: "Bus journey, route 343", baseCharge: BUS_SINGLE_FARE, isBus: true, zones: [], note: "" });
         }
       }
 
@@ -440,7 +441,7 @@ export function generateDemoCSV(profileId: string = 'sarah'): string {
       // Sick week (Week 9)
       else if (weekNum === 9) {
         if (dayVal === 6) { // local shopping chemist
-          dayJourneys.push({ startTime: "11:00", endTime: "11:15", journeyAction: "Bus journey, route 371", baseCharge: 1.75, isBus: true, zones: [], note: "" });
+          dayJourneys.push({ startTime: "11:00", endTime: "11:15", journeyAction: "Bus journey, route 371", baseCharge: BUS_SINGLE_FARE, isBus: true, zones: [], note: "" });
         }
       }
       // Regular and variation weeks
@@ -465,9 +466,9 @@ export function generateDemoCSV(profileId: string = 'sarah'): string {
         }
         // Saturday local bus
         else if (dayVal === 6) {
-          dayJourneys.push({ startTime: "11:00", endTime: "11:15", journeyAction: "Bus journey, route 371", baseCharge: 1.75, isBus: true, zones: [], note: "" });
-          dayJourneys.push({ startTime: "11:30", endTime: "11:45", journeyAction: "Bus journey, route 65", baseCharge: 1.75, isBus: true, zones: [], note: "" });
-          dayJourneys.push({ startTime: "15:00", endTime: "15:15", journeyAction: "Bus journey, route 65", baseCharge: 1.75, isBus: true, zones: [], note: "" });
+          dayJourneys.push({ startTime: "11:00", endTime: "11:15", journeyAction: "Bus journey, route 371", baseCharge: BUS_SINGLE_FARE, isBus: true, zones: [], note: "" });
+          dayJourneys.push({ startTime: "11:30", endTime: "11:45", journeyAction: "Bus journey, route 65", baseCharge: BUS_SINGLE_FARE, isBus: true, zones: [], note: "" });
+          dayJourneys.push({ startTime: "15:00", endTime: "15:15", journeyAction: "Bus journey, route 65", baseCharge: BUS_SINGLE_FARE, isBus: true, zones: [], note: "" });
         }
       }
 
@@ -524,8 +525,8 @@ export function generateDemoCSV(profileId: string = 'sarah'): string {
         }
         // Sunday bus
         else if (dayVal === 0) {
-          dayJourneys.push({ startTime: "12:00", endTime: "12:15", journeyAction: "Bus journey, route 344", baseCharge: 1.75, isBus: true, zones: [], note: "" });
-          dayJourneys.push({ startTime: "15:00", endTime: "15:15", journeyAction: "Bus journey, route 344", baseCharge: 1.75, isBus: true, zones: [], note: "" });
+          dayJourneys.push({ startTime: "12:00", endTime: "12:15", journeyAction: "Bus journey, route 344", baseCharge: BUS_SINGLE_FARE, isBus: true, zones: [], note: "" });
+          dayJourneys.push({ startTime: "15:00", endTime: "15:15", journeyAction: "Bus journey, route 344", baseCharge: BUS_SINGLE_FARE, isBus: true, zones: [], note: "" });
         }
       }
 

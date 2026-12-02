@@ -116,7 +116,7 @@
       Powered by TfL Open Data. This website is not affiliated with Transport for London.
     </p>
     <p class="fare-data-version">
-      Using TfL fare rates from {TFL_FARES_LAST_ROSE} (caps frozen until 2027)
+      TfL bus and tram fares updated {TFL_FARES_LAST_ROSE}
       <span class="footer-version-tag">v{__BUILD_VERSION__}</span>
     </p>
     <p class="footer-copyright">

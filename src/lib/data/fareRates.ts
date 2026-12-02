@@ -1,9 +1,9 @@
-// TfL Fare Rates — March 2026 rates (frozen caps until 2027)
+// TfL fare rates, including the November 2026 bus and tram update
 // All fares in GBP
 
 import type { FareScales, FareType, FareTypeInfo } from './fareData';
 
-export const TFL_FARES_LAST_ROSE = 'March 1, 2026';
+export const TFL_FARES_LAST_ROSE = '1 November 2026';
 
 // PAYG single fares broken down by transport mode
 export const PAYG_FARES: FareScales = {
@@ -152,6 +152,8 @@ export const PAYG_FARES: FareScales = {
 
 // Generated Daily Caps
 export const DAILY_CAPS: Record<string, number> = {
+  'Z1': 8.90,
+  'Z2': 8.90,
   'Z1-2': 8.90,
   'Z1-3': 10.50,
   'Z1-4': 12.80,
@@ -289,18 +291,21 @@ export const WEEKLY_CAPS: Record<string, number> = {
 };
 
 // Bus & Tram
-export const BUS_SINGLE_FARE = 1.75;
-export const BUS_DAILY_CAP = 5.25;
+export const BUS_SINGLE_FARE = 1.85;
+export const BUS_DAILY_CAP = 5.55;
+export const JOBCENTRE_BUS_SINGLE_FARE = 0.90;
+export const JOBCENTRE_BUS_DAILY_CAP = 2.70;
 export const HOPPER_WINDOW_MINUTES = 60;
 
-// Bus & Tram Pass prices — frozen until March 2027
-export const BUS_PASS_WEEKLY = 24.70;
-export const BUS_PASS_MONTHLY = 94.90;
-export const BUS_PASS_ANNUAL = 988.00;
+// Bus & Tram Pass prices from 1 November 2026
+export const BUS_PASS_WEEKLY = 26.10;
+export const BUS_PASS_MONTHLY = 100.30;
+export const BUS_PASS_ANNUAL = 1044.00;
 
-export const STUDENT_BUS_PASS_WEEKLY = 17.30;
-export const STUDENT_BUS_PASS_MONTHLY = 66.50;
-export const STUDENT_BUS_PASS_ANNUAL = 692.00;
+export const STUDENT_BUS_PASS_WEEKLY = 18.30;
+export const STUDENT_BUS_PASS_MONTHLY = 70.30;
+export const STUDENT_BUS_PASS_ANNUAL = 732.00;
+export const JOBCENTRE_BUS_PASS_MONTHLY = 50.00;
 
 export const STUDENT_PHOTOCARD_FEE = 12;
 

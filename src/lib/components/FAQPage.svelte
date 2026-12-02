@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { TFL_FARES_LAST_ROSE } from "$lib/data/fareData";
+  import { BUS_SINGLE_FARE, TFL_FARES_LAST_ROSE } from "$lib/data/fareData";
 
   interface FAQItem {
     id: string;
@@ -93,7 +93,7 @@
         <p>The charge in your CSV records what you paid. A calculated fare or comparison models what the app expects under its fare rules and selected settings.</p>
         <ul>
           <li>Check the selected discount, journey time, stations, zones and any alternative-route setting.</li>
-          <li>Older journeys may have been charged under different fares. The bundled fare tables are dated <strong>${TFL_FARES_LAST_ROSE}</strong>; station-pair lookups use live TfL fare data.</li>
+          <li>Older journeys may have been charged under different fares. The bundled bus and tram rates were updated on <strong>${TFL_FARES_LAST_ROSE}</strong>; station-pair lookups use live TfL fare data.</li>
           <li>Incomplete journeys, refunds and top-ups are excluded from fare comparisons, so a comparison total need not match every transaction in your statement.</li>
           <li>Special routes and fares can have different capping or Travelcard rules. Unrecognised stations or an unavailable live fare can also limit the estimate.</li>
         </ul>
@@ -201,7 +201,7 @@
       category: "capping",
       question: "What is the Hopper Fare for buses and trams?",
       answerHtml: `
-        <p>The Hopper Fare allows you to make <strong>unlimited bus and tram journeys within one hour</strong> of your first tap-in for a flat fare of <strong>£1.75</strong>.</p>
+        <p>The Hopper Fare allows you to make <strong>unlimited bus and tram journeys within one hour</strong> of your first tap-in for a flat fare of <strong>£{BUS_SINGLE_FARE.toFixed(2)}</strong>.</p>
         <ul>
           <li>You must tap in using the same Oyster or Contactless card on every bus or tram.</li>
           <li>Even if you travel on tube or rail journeys in between, bus/tram transfers within the 60-minute window will still be free.</li>

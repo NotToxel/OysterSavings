@@ -49,6 +49,7 @@
     STUDENT_TRAVELCARD_MONTHLY,
     STUDENT_TRAVELCARD_ANNUAL,
     BUS_PASS_MONTHLY,
+    JOBCENTRE_BUS_PASS_MONTHLY,
     STUDENT_BUS_PASS_MONTHLY,
     calculateTravelcardPeriodCost,
     advanceByMonths,
@@ -1497,7 +1498,7 @@
       strikeThroughBusMonthly = BUS_PASS_MONTHLY;
       busPassLabel = "Student Bus & Tram Pass";
     } else if (isZip) {
-      activeBusMonthly = BUS_PASS_MONTHLY * 0.5;
+      activeBusMonthly = JOBCENTRE_BUS_PASS_MONTHLY;
       strikeThroughBusMonthly = BUS_PASS_MONTHLY;
       busPassLabel = `${tcFareType === 'zip_11_15' ? '11-15' : '16+'} Zip Bus & Tram Pass`;
     }

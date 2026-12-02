@@ -1,4 +1,4 @@
-// TfL Fare Data — March 2026 rates (frozen caps until 2027)
+// TfL fare and capping rules
 // All fares in GBP
 
 import sampledZoneFaresData from './sampledZoneFares.json';
@@ -61,6 +61,8 @@ import {
   WEEKLY_CAPS,
   BUS_SINGLE_FARE,
   BUS_DAILY_CAP,
+  JOBCENTRE_BUS_SINGLE_FARE,
+  JOBCENTRE_BUS_DAILY_CAP,
   HOPPER_WINDOW_MINUTES,
   BUS_PASS_WEEKLY,
   BUS_PASS_MONTHLY,
@@ -147,7 +149,7 @@ export function calculateDiscountedFare(
 
   if (isBus) {
     if (fareType === 'jobcentre') {
-      return Math.floor(baseFare * 0.5 * 20) / 20;
+      return baseFare === BUS_SINGLE_FARE ? JOBCENTRE_BUS_SINGLE_FARE : Math.floor(baseFare * 0.5 * 20) / 20;
     }
     return baseFare;
   }
@@ -207,12 +209,12 @@ export function lookupExactFare(originId: string, destId: string, isPeak: boolea
   return null;
 }
 
-// Get daily bus and tram cap (Jobcentre Plus and others get same cap as adult)
+// Get the daily bus and tram cap for the selected fare type
 export function getDailyBusCap(fareType: FareType): number {
   if (fareType === 'zip_11_15' || fareType === 'zip_16_17') {
     return 0.00;
   }
-  return BUS_DAILY_CAP; // £5.25
+  return fareType === 'jobcentre' ? JOBCENTRE_BUS_DAILY_CAP : BUS_DAILY_CAP;
 }
 
 // Get weekly bus and tram cap (Jobcentre Plus and others get same cap as adult)
@@ -220,7 +222,7 @@ export function getWeeklyBusCap(fareType: FareType): number {
   if (fareType === 'zip_11_15' || fareType === 'zip_16_17') {
     return 0.00;
   }
-  return BUS_PASS_WEEKLY; // £24.70
+  return BUS_PASS_WEEKLY;
 }
 
 // Lookup daily cap for a given zone range
@@ -232,8 +234,8 @@ export function lookupDailyCap(zoneRange: string, isPeak: boolean = true, fareTy
   }
 
   if (fareType === 'none' || fareType === 'student') {
-    // Standard adults pay the standard cap whether peak or off-peak
-    return adultCap;
+    const highestZone = Number(zoneRange.slice(-1));
+    return !isPeak && highestZone >= 7 ? Math.min(adultCap, DAILY_CAPS['Z1-6']) : adultCap;
   }
 
   // Standard Railcards (National Railcard / Gold Card) get off-peak daily caps.

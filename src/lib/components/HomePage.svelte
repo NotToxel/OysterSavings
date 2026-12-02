@@ -18,6 +18,7 @@
     capSummary,
     analysisPeriodText,
   } from "$lib/stores/stores";
+  import { BUS_DAILY_CAP } from "$lib/data/fareRates";
   import { loadDemoData } from "$lib/data/demoDataGenerator";
 
   let showStats = $derived($fileLoaded);
@@ -411,7 +412,7 @@
       badge: "Bus Heavy",
       zones: "Zone 2",
       description:
-        "Wed-Sun Peckham Rye hospitality shift commute using exclusively buses. Regularly hits the daily bus cap (£5.25).",
+        `Wed-Sun Peckham Rye hospitality shift commute using exclusively buses. Regularly hits the daily bus cap (£${BUS_DAILY_CAP.toFixed(2)}).`,
       color: "#10b981",
     },
     {
