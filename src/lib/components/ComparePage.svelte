@@ -2,8 +2,7 @@
   import {
     productComparison, classifiedJourneys,
     includeStudentPhotocardFee, selectedFareType,
-    fareTypeCost, capSummary, weeklyCapResults,
-    cards
+    weeklyCapResults
   } from '$lib/stores/stores';
   import RecommendationSummary from './RecommendationSummary.svelte';
   import { recommendProduct } from '$lib/engine/productRecommendation';
@@ -24,9 +23,13 @@
   Chart.register(...registerables);
 
   let activeSpan = $state<'weekly' | 'monthly' | 'annual'>('monthly');
-  let chartCanvas: HTMLCanvasElement;
-  let chart: Chart | null = null;
+  let chartCanvas = $state<HTMLCanvasElement>();
   let showPriceReference = $state(false);
+  const comparisonPeriods = [
+    { value: 'weekly', label: '1 Week' },
+    { value: 'monthly', label: '1 Month' },
+    { value: 'annual', label: '1 Year' },
+  ] as const;
 
   // Visible products checkboxes state
   let visibleProducts = $state({
@@ -99,36 +102,10 @@
     return '';
   });
 
-  // Travel data summary
-  let travelSummary = $derived.by(() => {
-    const j = $classifiedJourneys;
-    if (j.length === 0) return null;
-
-    const weeks = $weeklyCapResults?.length ?? 0;
-    const totalSpend = j.reduce((s, jj) => s + jj.raw.charge, 0);
-    const avgWeekly = weeks > 0 ? totalSpend / weeks : totalSpend;
-
-    // Find most common zone range
-    const zoneCounts = new Map<string, number>();
-    for (const jj of j) {
-      if (jj.zoneRange) {
-        zoneCounts.set(jj.zoneRange, (zoneCounts.get(jj.zoneRange) ?? 0) + 1);
-      }
-    }
-    let topZone = 'Z1-2';
-    let topCount = 0;
-    for (const [z, c] of zoneCounts) {
-      if (c > topCount) { topZone = z; topCount = c; }
-    }
-
-    return {
-      journeys: j.length,
-      weeks,
-      avgWeekly: Math.round(avgWeekly * 100) / 100,
-      totalSpend: Math.round(totalSpend * 100) / 100,
-      topZone,
-    };
-  });
+  let recordedWeeklySpend = $derived(
+    $classifiedJourneys.reduce((sum, journey) => sum + journey.raw.charge, 0)
+      / Math.max(1, $weeklyCapResults.length)
+  );
 
   // Recommendations use eligibility independently of chart presentation.
   function getDynamicBestForZone(zone: string): string {
@@ -258,25 +235,16 @@
   });
 
   $effect(() => {
-    if (chartCanvas && chartData) {
-      if (chart) chart.destroy();
+    if (chartCanvas && chartData?.datasets.length) {
 
-      chart = new Chart(chartCanvas, {
+      const chart = new Chart(chartCanvas, {
         type: 'bar',
         data: chartData,
         options: {
           responsive: true,
           maintainAspectRatio: false,
           plugins: {
-            legend: {
-              position: 'top',
-              labels: {
-                color: '#94a3b8',
-                font: { family: 'Inter', size: 12 },
-                padding: 16,
-                usePointStyle: true,
-              },
-            },
+            legend: { display: false },
             tooltip: {
               backgroundColor: 'rgba(17, 24, 39, 0.95)',
               titleColor: '#f1f5f9',
@@ -307,14 +275,8 @@
           },
         },
       });
+      return () => chart.destroy();
     }
-
-    return () => {
-      if (chart) {
-        chart.destroy();
-        chart = null;
-      }
-    };
   });
 
   // Product matrix data
@@ -357,6 +319,28 @@
 
   <p class="page-subtitle">See how PAYG, Travelcards, and concession discounts compare based on your actual travel patterns</p>
 
+  <div class="controls-row">
+    <div class="period-control">
+      <span id="compare-period-label">Comparison period</span>
+      <div class="tab-nav period-options" role="group" aria-labelledby="compare-period-label">
+        {#each comparisonPeriods as period (period.value)}
+          <button
+            type="button"
+            class="tab-btn"
+            class:active={activeSpan === period.value}
+            aria-pressed={activeSpan === period.value}
+            onclick={() => activeSpan = period.value}
+          >{period.label}</button>
+        {/each}
+      </div>
+    </div>
+    {#if $classifiedJourneys.length}
+      <p class="travel-context">
+        Recorded average <strong>£{recordedWeeklySpend.toFixed(2)} per week</strong>
+      </p>
+    {/if}
+  </div>
+
   <RecommendationSummary span={activeSpan} />
 
   <!-- Settings bar -->
@@ -377,7 +361,7 @@
           class="setting-inline card-cost-toggle"
           style="background: transparent; border: none; padding: 0; display: flex; align-items: center; gap: 0.5rem; cursor: pointer; color: inherit; font-family: inherit; font-size: inherit;"
           onclick={() => ($includeStudentPhotocardFee = !$includeStudentPhotocardFee)}
-          aria-label="Toggle card/Oyster cost"
+          aria-pressed={$includeStudentPhotocardFee}
         >
           <div class="toggle" class:active={$includeStudentPhotocardFee}>
             <span class="toggle-dot"></span>
@@ -404,8 +388,9 @@
 
   <!-- Dynamic product toggles -->
   <div class="glass-card toggles-bar" style="padding: 1rem 1.25rem; margin-bottom: 1.5rem;">
-    <span style="font-size: 0.75rem; font-weight: 700; text-transform: uppercase; color: var(--color-text-secondary); display: block; margin-bottom: 0.75rem; letter-spacing: 0.05em;">Show in chart and table (does not change recommendation)</span>
-    <div class="toggles-grid">
+    <h2 id="visible-products-title">Products to display</h2>
+    <p class="product-display-note">These choices only affect the chart and table.</p>
+    <div class="toggles-grid" role="group" aria-labelledby="visible-products-title">
       <button 
         type="button" 
         class="product-chip payg-standard" 
@@ -491,7 +476,7 @@
     </div>
   </div>
 
-  {#if hasContactlessOnlyJourneys && travelSummary}
+  {#if hasContactlessOnlyJourneys}
     <div class="glass-card travelcard-eligibility-notice" role="note">
       <strong>{travelcardEligible ? 'Contactless-only journeys are charged separately.' : 'Travelcards excluded from these recommendations.'}</strong>
       {#if travelcardEligible}
@@ -502,32 +487,14 @@
     </div>
   {/if}
 
-  <!-- Time span tabs -->
-  <div class="controls-row">
-    <div class="tab-nav" style="display: inline-flex;">
-      <button class="tab-btn" class:active={activeSpan === 'weekly'} onclick={() => activeSpan = 'weekly'}>
-        1 Week
-      </button>
-      <button class="tab-btn" class:active={activeSpan === 'monthly'} onclick={() => activeSpan = 'monthly'}>
-        1 Month
-      </button>
-      <button class="tab-btn" class:active={activeSpan === 'annual'} onclick={() => activeSpan = 'annual'}>
-        1 Year
-      </button>
-    </div>
-
-    {#if travelSummary}
-      <div class="travel-context">
-        Based on <strong>{travelSummary.journeys}</strong> journeys over <strong>{travelSummary.weeks}</strong> weeks
-        • Avg <strong>£{travelSummary.avgWeekly.toFixed(2)}</strong>/week
-      </div>
-    {/if}
-  </div>
-
   <!-- Chart -->
-  <div class="glass-card chart-container h-[300px] md:h-[400px]">
-    <canvas bind:this={chartCanvas}></canvas>
-  </div>
+  {#if chartData?.datasets.length}
+    <div class="glass-card chart-container" role="img" aria-label={`Product costs ${getSpanLabel()} by zone. Values are listed in the table below.`}>
+      <canvas bind:this={chartCanvas} aria-hidden="true"></canvas>
+    </div>
+  {:else}
+    <p class="chart-empty" role="status">Select a product above to show its costs in the chart.</p>
+  {/if}
 
   <!-- Dynamic cost table -->
   <!-- svelte-ignore a11y_no_noninteractive_tabindex (The scroll region must be keyboard focusable to expose columns on narrow screens.) -->
@@ -911,12 +878,15 @@
     width: 8px;
     height: 8px;
     border-radius: 50%;
-    transition: transform 0.2s cubic-bezier(0.175, 0.885, 0.32, 1.275), filter 0.2s ease;
+    transition: transform 0.2s ease-out, filter 0.2s ease;
   }
 
   .product-chip.active .product-dot {
     transform: scale(1.25);
     filter: drop-shadow(0 0 4px currentColor);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .product-chip .product-dot { transition: none; }
   }
 
   /* Controls row */
@@ -929,18 +899,21 @@
     gap: 1rem;
   }
 
+  .period-control { display: grid; gap: 0.45rem; }
+  .period-control > span, .toggles-bar h2 { font-size: 0.85rem; font-weight: 650; }
+  .period-options { display: flex; }
+  .period-options button { min-height: 40px; }
+
   .travel-context {
     font-size: 0.78rem;
     color: var(--color-text-muted);
-    background: rgba(255, 255, 255, 0.02);
-    padding: 0.375rem 0.75rem;
-    border-radius: 8px;
-    border: 1px solid rgba(255, 255, 255, 0.04);
   }
+  .product-display-note { margin: 0.3rem 0 0.75rem; color: var(--color-text-secondary); font-size: 0.8rem; }
+  .chart-empty { padding: 1.25rem; color: var(--color-text-secondary); border: 1px solid var(--color-border); border-radius: 12px; }
 
   .chart-container {
     padding: 1.5rem;
-    height: 400px;
+    height: clamp(300px, 50vw, 400px);
     position: relative;
   }
 

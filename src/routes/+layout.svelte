@@ -21,15 +21,16 @@
     return () => window.removeEventListener('hashchange', migrateLegacyLink);
   });
 
-  afterNavigate(() => {
+  afterNavigate(({ from, to }) => {
+    if (!from?.url || from.url.pathname === to?.url?.pathname) return;
     const title = document.querySelector<HTMLElement>('main h1');
     title?.setAttribute('tabindex', '-1');
     title?.focus({ preventScroll: true });
   });
 
-  function handleExitDemo() {
+  async function handleExitDemo() {
+    await goto(resolve('/'));
     resetData();
-    void goto(resolve('/'));
   }
 
   function formatDateTime(isoString: string) {
@@ -61,23 +62,17 @@
   <meta name="description" content="Analyze your TfL Oyster travel history, discover missed discount savings, and forecast the most cost-effective ticket combinations." />
 </svelte:head>
 
-<div class="app-container">
+<div class="app-container" class:demo-active={$isDemoMode}>
   <!-- Top nav bar -->
   <header class="top-bar">
     {#if $isDemoMode}
-      <div class="demo-banner animate-fade-in max-md:flex-col max-md:items-center max-md:text-center max-md:px-4 max-md:py-2 max-md:gap-2">
-        <div class="demo-banner-content">
-          <span class="demo-flash">⚡</span>
-          <span>
-            {#if $cards.length > 1}
-              Running in <strong>Demo Mode</strong> with Alex's multi-card travel profile (2 cards loaded).
-            {:else}
-              Running in <strong>Demo Mode</strong> with {$weeklyCapResults.length} weeks of sample travel.
-            {/if}
-          </span>
-        </div>
-        <button class="btn-demo-exit max-md:w-full" onclick={handleExitDemo}>
-          ✕ Exit Demo
+      <div class="demo-banner">
+        <p>
+          <strong>Demo mode</strong>
+          <span>· {$cards.length > 1 ? `${$cards.length} sample cards` : `${$weeklyCapResults.length} weeks of sample travel`}</span>
+        </p>
+        <button type="button" class="btn-demo-exit" onclick={handleExitDemo}>
+          Exit Demo
         </button>
       </div>
     {/if}
@@ -256,6 +251,11 @@
     width: 100%;
   }
 
+  .main-content:focus,
+  .main-content :global(h1[tabindex="-1"]:focus) {
+    outline: none;
+  }
+
   /* Footer */
   .app-footer {
     position: relative;
@@ -268,36 +268,26 @@
 
 
   /* Demo banner */
+  .demo-active { --demo-banner-clearance: 3.25rem; }
+
   .demo-banner {
-    background: linear-gradient(90deg, rgba(0, 159, 227, 0.95) 0%, rgba(111, 67, 144, 0.95) 100%);
-    backdrop-filter: blur(10px);
+    background: linear-gradient(90deg, #124063, var(--color-elizabeth-purple));
     border-bottom: 1px solid rgba(255, 255, 255, 0.1);
     color: white;
-    padding: 0.5rem 1.5rem;
+    padding: 0.2rem clamp(1rem, 3vw, 1.5rem);
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 1rem;
+    gap: 0.75rem;
     font-size: 0.8rem;
-    z-index: 100;
   }
 
-  .demo-banner-content {
-    display: flex;
-    align-items: center;
-    gap: 0.5rem;
-  }
-
-  .demo-flash {
-    animation: flashPulse 1.5s infinite;
-  }
-
-  @keyframes flashPulse {
-    0%, 100% { opacity: 0.5; transform: scale(1); }
-    50% { opacity: 1; transform: scale(1.15); }
-  }
+  .demo-banner p { min-width: 0; }
+  .demo-banner p span { color: #e2e8f0; }
 
   .btn-demo-exit {
+    flex-shrink: 0;
+    min-height: 44px;
     background: rgba(255, 255, 255, 0.15);
     border: 1px solid rgba(255, 255, 255, 0.25);
     color: white;
@@ -306,7 +296,7 @@
     font-size: 0.75rem;
     font-weight: 600;
     cursor: pointer;
-    transition: all 0.2s ease;
+    transition: background-color 0.2s ease, border-color 0.2s ease;
     white-space: nowrap;
   }
 

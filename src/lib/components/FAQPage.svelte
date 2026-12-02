@@ -357,6 +357,7 @@
   ];
 
   let searchQuery = $state("");
+  let searchInput: HTMLInputElement;
   let activeCategory = $state("all");
 
   const categories = [
@@ -384,9 +385,14 @@
     items: filteredFaqs.filter((faq) => faq.category === category.id),
   })).filter((group) => group.items.length));
 
-  function resetFilters() {
+  function clearSearch() {
     searchQuery = "";
+    searchInput?.focus();
+  }
+
+  function resetFilters() {
     activeCategory = "all";
+    clearSearch();
   }
 </script>
 
@@ -397,6 +403,20 @@
   </header>
 
   <div class="help-layout">
+    <div class="search-area">
+      <label for="faq-search-bar">Search help</label>
+      <div class="search-wrapper">
+        <svg class="search-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+          <circle cx="10.5" cy="10.5" r="6.5" /><path d="m16 16 4 4" />
+        </svg>
+        <input id="faq-search-bar" type="search" bind:this={searchInput} bind:value={searchQuery} placeholder="Try “weekly cap” or “Railcard”" />
+        {#if searchQuery}
+          <button type="button" class="clear-search" onclick={clearSearch} aria-label="Clear search">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6" /></svg>
+          </button>
+        {/if}
+      </div>
+    </div>
     <aside class="topic-sidebar">
       <nav aria-label="Help topics">
         <h2>Browse by topic</h2>
@@ -405,6 +425,7 @@
             class="topic-button"
             class:active={activeCategory === category.id}
             aria-pressed={activeCategory === category.id}
+            type="button"
             onclick={() => { activeCategory = category.id; }}
           >
             <span>{category.label}</span>
@@ -423,27 +444,13 @@
     </aside>
 
     <div class="help-main">
-      <div class="search-area">
-        <label for="faq-search-bar">Search help</label>
-        <div class="search-wrapper">
-          <svg class="search-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
-            <circle cx="10.5" cy="10.5" r="6.5" /><path d="m16 16 4 4" />
-          </svg>
-          <input id="faq-search-bar" type="search" bind:value={searchQuery} placeholder="Try “weekly cap” or “Railcard”" />
-          {#if searchQuery}
-            <button class="clear-search" onclick={() => { searchQuery = ""; }} aria-label="Clear search">
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6" /></svg>
-            </button>
-          {/if}
-        </div>
-        <p class="result-summary" role="status">
-          {#if query}
-            {filteredFaqs.length} {filteredFaqs.length === 1 ? "answer" : "answers"} matching “{searchQuery.trim()}”{activeCategory !== "all" ? " in this topic" : ""}
-          {:else}
-            {filteredFaqs.length} questions{activeCategory === "all" ? ` across ${categories.length - 1} topics` : " in this topic"}
-          {/if}
-        </p>
-      </div>
+      <p class="result-summary" role="status">
+        {#if query}
+          {filteredFaqs.length} {filteredFaqs.length === 1 ? "answer" : "answers"} matching “{searchQuery.trim()}”{activeCategory !== "all" ? " in this topic" : ""}
+        {:else}
+          {filteredFaqs.length} questions{activeCategory === "all" ? ` across ${categories.length - 1} topics` : " in this topic"}
+        {/if}
+      </p>
 
       {#each visibleGroups as group (group.id)}
         <section class="question-group" aria-labelledby={"heading-" + group.id}>
@@ -486,8 +493,8 @@
   .help-header { padding-bottom: 2.5rem; margin-bottom: 2.5rem; border-bottom: 1px solid var(--color-border); }
   .help-header h1 { font-size: clamp(2rem, 4vw, 3.25rem); font-weight: 650; line-height: 1.15; letter-spacing: -0.035em; text-wrap: balance; }
   .help-header > p { color: var(--color-text-secondary); margin-top: 1rem; font-size: 1.05rem; line-height: 1.65; max-width: 60ch; }
-  .help-layout { display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: 4rem; align-items: start; }
-  .topic-sidebar { position: sticky; top: 7rem; }
+  .help-layout { display: grid; grid-template: "topics search" auto "topics results" 1fr / 240px minmax(0, 1fr); gap: 0.75rem 4rem; align-items: start; }
+  .topic-sidebar { grid-area: topics; position: sticky; top: calc(6rem + var(--demo-banner-clearance, 0rem)); }
   .topic-sidebar h2 { font-size: 0.8rem; font-weight: 600; color: var(--color-text-secondary); margin: 0 0 0.9rem 0.75rem; }
   .topic-button { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; width: 100%; padding: 0.8rem 0.75rem; border: 0; border-radius: 7px; background: transparent; color: var(--color-text-secondary); text-align: left; font-size: 0.875rem; cursor: pointer; min-height: 44px; }
   .topic-button + .topic-button { margin-top: 0.2rem; }
@@ -498,7 +505,8 @@
   .privacy-note svg { color: var(--color-oyster-blue-light); margin-bottom: 0.65rem; }
   .privacy-note p { font-size: 0.85rem; color: var(--color-text-primary); margin-bottom: 0.4rem; }
   .privacy-note span { display: block; font-size: 0.8rem; line-height: 1.65; max-width: 24ch; }
-  .help-main { min-width: 0; }
+  .help-main { grid-area: results; min-width: 0; }
+  .search-area { grid-area: search; min-width: 0; }
   .search-area label { display: block; font-size: 0.85rem; font-weight: 500; margin-bottom: 0.65rem; }
   .search-wrapper { position: relative; display: flex; align-items: center; }
   .search-icon { position: absolute; left: 1rem; pointer-events: none; color: var(--color-text-secondary); }
@@ -508,7 +516,7 @@
   input:focus-visible { outline: 2px solid var(--color-oyster-blue-light); outline-offset: 3px; }
   .clear-search { position: absolute; right: 4px; width: 44px; height: 44px; display: grid; place-items: center; background: transparent; border: 0; border-radius: 6px; color: var(--color-text-secondary); cursor: pointer; }
   .clear-search:hover { color: var(--color-text-primary); background: var(--color-bg-glass-hover); }
-  .result-summary { color: var(--color-text-secondary); font-size: 0.78rem; margin-top: 0.75rem; line-height: 1.5; overflow-wrap: anywhere; }
+  .result-summary { color: var(--color-text-secondary); font-size: 0.78rem; line-height: 1.5; overflow-wrap: anywhere; }
   .question-group { margin-top: 2.75rem; }
   .group-header { margin-bottom: 1rem; }
   .group-header h2 { font-size: 1.25rem; font-weight: 600; letter-spacing: -0.02em; }
@@ -538,14 +546,17 @@
   .help-footer { margin-top: 3rem; padding-top: 1.5rem; border-top: 1px solid var(--color-border); font-size: 0.85rem; line-height: 1.65; }
   .help-footer p { color: var(--color-text-secondary); margin-bottom: 0.4rem; }
   .help-footer a { display: inline-flex; align-items: center; gap: 0.4rem; min-height: 44px; }
+  @media (max-width: 1100px) {
+    .topic-sidebar { top: calc(9.75rem + var(--demo-banner-clearance, 0rem)); }
+  }
   @media (max-width: 900px) {
-    .help-layout { grid-template-columns: 200px minmax(0, 1fr); gap: 2rem; }
+    .help-layout { grid-template-columns: 200px minmax(0, 1fr); column-gap: 2rem; }
   }
   @media (max-width: 640px) {
     .help-page { padding-top: 1rem; }
     .help-header { padding-bottom: 1.75rem; margin-bottom: 1.75rem; }
     .help-header > p { font-size: 0.95rem; }
-    .help-layout { grid-template-columns: minmax(0, 1fr); gap: 1.75rem; }
+    .help-layout { grid-template: "search" "topics" "results" / minmax(0, 1fr); gap: 1.25rem; }
     .topic-sidebar { position: static; }
     .topic-sidebar h2 { margin-left: 0; }
     .topic-sidebar nav { display: flex; flex-wrap: wrap; gap: 0.35rem; }

@@ -40,6 +40,8 @@ export interface FallbackFare {
 
 export type FareResult = StationFare | FallbackFare;
 
+type LiveFareResult = StationFare | { isError: true; reason: NonNullable<FallbackFare['reason']> };
+
 interface CacheStore {
   entries: Record<string, StationFare>;
   lastUpdated: number;
@@ -49,7 +51,7 @@ interface CacheStore {
 const sessionCache = new Map<string, StationFare>();
 
 // In-flight request deduplication
-const inFlightRequests = new Map<string, Promise<FareResult>>();
+const inFlightRequests = new Map<string, Promise<LiveFareResult>>();
 
 // Rate limiting
 let lastRequestTime = 0;
@@ -459,7 +461,7 @@ async function fetchFromTfl(
   fromNaptan: string,
   toNaptan: string,
   fareType: string
-): Promise<StationFare | { isError: true; reason: 'offline' | 'timeout' | 'no_route' | 'api_error' }> {
+): Promise<LiveFareResult> {
   const targetPassengerTypes = fareTypeToPassengerTypes(fareType);
   const primaryConcessionType = targetPassengerTypes[0];
 
@@ -473,7 +475,7 @@ async function fetchFromTfl(
     }
     const parsed = parseTflFareResponse(adultData, null, fromNaptan, toNaptan, fareType);
     if (parsed) return parsed;
-    return { isError: true, reason: 'api_error' };
+    return { isError: true, reason: 'no_route' };
   }
 
   // Fetch both in parallel
@@ -493,6 +495,29 @@ async function fetchFromTfl(
   );
   if (parsed) return parsed;
   return { isError: true, reason: 'api_error' };
+}
+
+export async function lookupLiveStationFare(
+  fromNaptan: string,
+  toNaptan: string,
+  fareType: FareType = 'none'
+): Promise<LiveFareResult> {
+  const cached = getCachedFare(fromNaptan, toNaptan, false, fareType);
+  if (cached) return cached;
+
+  const key = getCacheKey(fromNaptan, toNaptan, fareType);
+  const inFlight = inFlightRequests.get(key);
+  if (inFlight) return inFlight;
+
+  const request = fetchFromTfl(fromNaptan, toNaptan, fareType);
+  inFlightRequests.set(key, request);
+  try {
+    const result = await request;
+    if (!('isError' in result)) setCachedFare(fromNaptan, toNaptan, result, fareType);
+    return result;
+  } finally {
+    inFlightRequests.delete(key);
+  }
 }
 
 /**
@@ -519,85 +544,30 @@ export async function lookupStationFare(
   fareType: FareType = 'none'
 ): Promise<FareResult> {
 
-  // Check cache first
-  const cached = getCachedFare(fromNaptan, toNaptan, useAlternativeFares, fareType);
-  let fareResult: FareResult;
-
-  if (cached) {
-    fareResult = cached;
-  } else {
-    const key = getCacheKey(fromNaptan, toNaptan, fareType);
-
-    // Check if already in-flight (deduplication)
-    const inFlight = inFlightRequests.get(key);
-    if (inFlight) {
-      fareResult = await inFlight;
-    } else {
-      // Create the fetch promise
-      const fetchPromise = (async (): Promise<FareResult> => {
-        const apiResult = await fetchFromTfl(fromNaptan, toNaptan, fareType);
-
-        if (apiResult && !('isError' in apiResult)) {
-          setCachedFare(fromNaptan, toNaptan, apiResult, fareType);
-          return apiResult;
-        }
-
-        const reason = apiResult && 'isError' in apiResult ? apiResult.reason : 'api_error';
-
-        // Fallback to zone-based fare
-        const basePeak = fallbackFare.peak;
-        const baseOffPeak = fallbackFare.offPeak;
-        const peak = calculateDiscountedFare(basePeak, fareType, true, false, undefined, undefined, undefined, fromNaptan, toNaptan);
-        const offPeak = calculateDiscountedFare(baseOffPeak, fareType, false, false, undefined, undefined, undefined, fromNaptan, toNaptan);
-
-        return {
-          peak,
-          offPeak,
-          basePeak,
-          baseOffPeak,
-          isFromApi: false,
-          reason,
-        };
-      })();
-
-      // Register in-flight
-      inFlightRequests.set(key, fetchPromise);
-
-      try {
-        fareResult = await fetchPromise;
-      } finally {
-        inFlightRequests.delete(key);
-      }
-    }
-  }
-
-  // Adjust top-level peak and off-peak fares based on useAlternativeFares setting
-  if (fareResult.isFromApi) {
-    if (!fareResult.options) {
-      fareResult.options = [
-        {
-          peak: fareResult.peak,
-          offPeak: fareResult.offPeak,
-          routeDescription: fareResult.routeDescription || 'Default Route',
-        }
-      ];
-    }
-
-    const defaultRoute = fareResult.options.find(o => o.routeDescription === 'Default Route') || fareResult.options[0];
-    const sorted = [...fareResult.options].sort((a, b) => (a.peak + a.offPeak) - (b.peak + b.offPeak));
-    const cheapestRoute = sorted[0];
-
-    const selectedRoute = useAlternativeFares ? cheapestRoute : defaultRoute;
-
+  const fareResult = await lookupLiveStationFare(fromNaptan, toNaptan, fareType);
+  if ('isError' in fareResult) {
+    const { peak: basePeak, offPeak: baseOffPeak } = fallbackFare;
     return {
-      ...fareResult,
-      peak: selectedRoute.peak,
-      offPeak: selectedRoute.offPeak,
-      routeDescription: selectedRoute.routeDescription,
+      peak: calculateDiscountedFare(basePeak, fareType, true, false, undefined, undefined, undefined, fromNaptan, toNaptan),
+      offPeak: calculateDiscountedFare(baseOffPeak, fareType, false, false, undefined, undefined, undefined, fromNaptan, toNaptan),
+      basePeak,
+      baseOffPeak,
+      isFromApi: false,
+      reason: fareResult.reason,
     };
   }
 
-  return fareResult;
+  const options = fareResult.options?.length ? fareResult.options : [{
+    peak: fareResult.peak,
+    offPeak: fareResult.offPeak,
+    routeDescription: fareResult.routeDescription || 'Default Route',
+  }];
+  const defaultRoute = options.find(option => option.routeDescription === 'Default Route') ?? options[0];
+  const selectedRoute = useAlternativeFares
+    ? [...options].sort((a, b) => (a.peak + a.offPeak) - (b.peak + b.offPeak))[0]
+    : defaultRoute;
+
+  return { ...fareResult, options, ...selectedRoute };
 }
 
 /**

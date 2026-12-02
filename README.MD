@@ -1,85 +1,102 @@
 # OysterSavings
 
-OysterSavings helps London travellers compare pay as you go, caps, Railcard discounts and Travelcards against their journeys. It is a privacy-first Svelte 5 app: travel-history CSV analysis runs in your browser.
+OysterSavings helps London travellers compare pay as you go, caps, Railcard discounts and Travelcards against their journeys. Your travel-history CSV is analysed privately in your browser.
 
 ![OysterSavings homepage](static/images/readme/oystersavings_landing.png)
 
-## Explore the fare comparison
+## Start with your journeys
 
-The homepage includes an interactive, illustrative journey preview. Choose a flexible commute, an off-peak week or daily Tube and bus travel, then compare the **same transactions** under adult PAYG, a linked Railcard, a weekly Travelcard or an eligible 18+ Student Travelcard. Journey charges and price bars build together; the weekly difference appears only after the final trip. The daily Tube and bus example also shows how a Monthly Travelcard can compare over 30 days. Replay is available when the sequence finishes.
+1. Select **Import journey history** on Overview to upload a TfL Oyster or contactless CSV. Use **Need your CSV? Export guide** for the six-step TfL export walkthrough.
+2. Or select **Try sample analysis** and choose a demo commuter profile to explore without a file.
+3. Review your ticket recommendation, then explore journey patterns, eligible discounts, cap usage and individual transactions in Analysis.
+4. Compare ticket products or plan future routines in the Planner. Select only discounts you qualify for; the app does not verify eligibility.
 
-These examples explain the comparison, not quote a fare for your own travel. Upload your TfL history or use the planner for a personal result.
+All dashboard screenshots below use the app's built-in sample journeys. Fare comparisons are estimates based on modelled fares and your travel pattern, not a personal TfL fare quote.
 
-![Desktop sample fare comparison](static/images/readme/sample_comparison_desktop.png)
+<details>
+<summary>CSV import, export guide and demo profiles</summary>
 
-The same preview is designed for smaller screens:
+![Local TfL CSV import panel](static/images/readme/history_upload.png)
+![Guided TfL history export walkthrough](static/images/readme/walkthrough_active.png)
+![Built-in sample commuter profiles](static/images/readme/demo_profiles.png)
 
-![Mobile sample fare comparison](static/images/readme/sample_comparison_mobile.png)
+</details>
 
-## Analyse your own travel
+## Understand your travel
 
-1. Select **Generate Analysis** to follow the guided TfL history-export and CSV-upload flow. OysterSavings supports Oyster and contactless history exports.
-2. Or load a demo commuter profile to explore the dashboard without a file.
-3. Review journey patterns, missed discounts, cap usage and a filterable journey log.
-4. Use the planner to compare future routines and ticket products. Station-to-station fare lookups go directly to the official TfL API.
+Once journeys are loaded, Overview shows journey count, total spend, excluded rows and cap-hit days, with links to each tool. Multiple cards can be analysed together or individually.
 
-![Guided TfL history walkthrough](static/images/readme/walkthrough_active.png)
+![Overview dashboard with loaded sample history](static/images/readme/dashboard_overview.png)
 
-### Dashboard views
+### Analysis
 
-| View | What it shows |
-| --- | --- |
-| Insights | Travel patterns, commuter personas and time-of-day activity |
-| Discounted fares | Historical comparison with eligible concessions and Railcards |
-| Cap analysis | Daily and weekly cap usage |
-| Journeys | Filterable, mode-classified transactions |
+The recommendation summarises the best-fitting ticket for the selected discount scenario and exposes its assumptions. Four views help explain the result:
+
+- **Insights**: travel patterns, commuter personas and time-of-day activity.
+- **Discounted Fares**: historical comparisons with eligible concessions and Railcards, including configurable card costs.
+- **Cap Analysis**: daily and weekly cap usage.
+- **Journeys**: searchable transactions with mode, peak/off-peak and cap filters.
 
 ![Insights dashboard](static/images/readme/analysis_insights.png)
+
+<details>
+<summary>Discounted fares, cap analysis and journey log</summary>
+
+![Analysis recommendation and navigation](static/images/readme/analysis_tab.png)
 ![Discounted fares](static/images/readme/analysis_savings.png)
 ![Cap analysis](static/images/readme/analysis_caps.png)
 ![Journeys table](static/images/readme/analysis_journeys.png)
 
-### Plan and compare
+</details>
 
-Model recurring and one-off journeys, choose a fare profile and compare PAYG against Travelcards for the relevant period.
+<details>
+<summary>Multiple cards in one analysis</summary>
+
+Alex's built-in demo includes an Oyster card and a contactless card. Switch between individual cards and **Combined** to compare their travel together.
+
+![Combined analysis of Alex's Oyster and contactless cards](static/images/readme/analysis_multiple_cards.png)
+
+</details>
+
+## Compare ticket products
+
+Compare PAYG, Railcard and concession scenarios, Travelcards and Bus & Tram Passes over **1 Week**, **1 Month** or **1 Year**. The recommendation follows your eligible-discount setting; toggling products in the chart changes visibility without changing the recommendation. The cost table breaks the comparison down by zone.
+
+![Weekly product comparison and recommendation](static/images/readme/compare_tab.png)
+
+<details>
+<summary>Monthly comparison chart and cost table</summary>
+
+![Full monthly product comparison](static/images/readme/compare_monthly.png)
+
+</details>
+
+## Plan future journeys
+
+Use **Set up my commute** to create a return routine, or import detected routines from your history. Add one-off journeys from the calendar, choose outbound and return times, and adjust the planning period. Forecasts apply caps and compare PAYG with pass options. Station-based mode queries official TfL fares, including separate outbound and return lookups; simple mode uses zone-based estimates.
 
 ![Commuter routine planner](static/images/readme/planner_tab.png)
-![Product comparison](static/images/readme/compare_tab.png)
+
+<details>
+<summary>Journey setup and populated calendar</summary>
+
+![Adding a one-off bus journey](static/images/readme/planner_journey_setup.png)
+![Calendar with routine and one-off journey costs](static/images/readme/planner_calendar.png)
+
+</details>
 
 ## Privacy
 
 - CSV parsing and fare-product comparisons run locally in the browser. Raw travel history is not uploaded to an OysterSavings server.
-- The app has no analytics trackers or third-party scripts. Station fare lookups use the official TfL API directly.
+- The app has no analytics trackers or third-party scripts. Station fare lookups go directly to the official TfL API.
 - Parsed travel history is held in browser memory for the session; reloading or starting a new upload clears it.
+- Fare preferences, planner routines, an optional default home station and cached TfL fare responses can persist in this browser's local storage. Clear this site's browser data to remove saved settings and caches.
 
-## Run locally
+## Refresh screenshots
 
-Requires Node.js `^20.19.0` or `>=22.12.0` and npm.
+Run `npm run screenshots` to regenerate the desktop images in [`static/images/readme/`](static/images/readme/).
 
-```bash
-git clone https://github.com/NotToxel/OysterSavings.git
-cd OysterSavings
-npm install
-npm run dev
-```
-
-Open the local URL printed by Vite. For validation and a production build:
-
-```bash
-npm run check
-npm run build
-npm run preview
-```
-
-Regenerate the README screenshots with `npm run screenshots`. The script launches a local Vite server and saves images to `static/images/readme/`.
-
-## Navigation and static hosting
-
-Overview (`/`), Analysis (`/analysis/`), Compare (`/compare/`), Planner (`/planner/`) and Help (`/help/`) use SvelteKit client-side routing. Import journey history from Overview. Analysis and Compare appear once CSV or sample journeys are loaded; direct visits without data return to Overview.
-
-`npm run build` generates a directory entry page for each route in `public/`. Serve that directory with a static host that supports directory indexes; no catch-all rewrite is needed for these pages. Old links such as `/#analysis` and `/#faq` are replaced with their corresponding paths in the browser.
-
-Imported journey history remains in memory and is not included in links. A refresh, new tab or another browser starts without those results, so links to Analysis or Compare return to Overview until journeys are loaded.
+The script uses built-in sample journeys and omits the demo-mode banner from captures. It includes the homepage, CSV import and export guide, demo profiles, all four analysis tabs, combined cards, overview, weekly/monthly comparisons and planner views. The image set is replaced only after every capture succeeds.
 
 ## Built with
 
@@ -88,3 +105,5 @@ Svelte 5, SvelteKit, TypeScript, Vite, Tailwind CSS, PapaParse and Chart.js. All
 ## License
 
 OysterSavings is licensed under [AGPL-3.0](LICENSE).
+
+The bundled Inter font is licensed under the [SIL Open Font License 1.1](static/fonts/OFL-Inter.txt).

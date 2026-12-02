@@ -35,9 +35,20 @@
     "insights",
   );
   let showAddDialog = $state(false);
-  let sortKey = $state<string>("date");
+  let sortKey = $state<"date" | "charge">("date");
   let sortAsc = $state(false);
-  let filterMode = $state<string>("all");
+  const journeyFilters = [
+    { id: "all", label: "All", matches: () => true },
+    { id: "peak", label: "Peak", matches: (j: MultiCardClassifiedJourney) => j.isPeak },
+    { id: "offpeak", label: "Off-Peak", matches: (j: MultiCardClassifiedJourney) => !j.isPeak },
+    { id: "tube", label: "Tube", matches: (j: MultiCardClassifiedJourney) => j.mode === "underground" },
+    { id: "rail", label: "Rail", matches: (j: MultiCardClassifiedJourney) => ["national_rail", "overground", "elizabeth", "dlr"].includes(j.mode) },
+    { id: "nrtube", label: "NR/Tube", matches: (j: MultiCardClassifiedJourney) => j.mode === "nr_tube" },
+    { id: "bus", label: "Bus & Tram", matches: (j: MultiCardClassifiedJourney) => j.isBus },
+    { id: "capped", label: "Cap Hit", matches: (j: MultiCardClassifiedJourney) => j.isCapHit },
+  ] as const;
+  let filterMode = $state<(typeof journeyFilters)[number]["id"]>("all");
+  let journeySearch = $state<HTMLInputElement>();
   let includeCardCost = $state(false);
   let overrideCost = $state(false);
   let searchQuery = $state("");
@@ -188,19 +199,8 @@
   );
 
   let filteredJourneys = $derived.by(() => {
-    let list = [...$classifiedJourneys] as MultiCardClassifiedJourney[];
-
-    if (filterMode === "peak") list = list.filter((j) => j.isPeak);
-    else if (filterMode === "offpeak") list = list.filter((j) => !j.isPeak);
-    else if (filterMode === "bus") list = list.filter((j) => j.isBus);
-    else if (filterMode === "tube")
-      list = list.filter((j) => j.mode === "underground");
-    else if (filterMode === "rail")
-      list = list.filter((j) =>
-        ["national_rail", "overground", "elizabeth", "dlr"].includes(j.mode),
-      );
-    else if (filterMode === "nrtube")
-      list = list.filter((j) => j.mode === "nr_tube");
+    const filter = journeyFilters.find((option) => option.id === filterMode) ?? journeyFilters[0];
+    let list = ($classifiedJourneys as MultiCardClassifiedJourney[]).filter(filter.matches);
     if (searchQuery.trim()) {
       const q = searchQuery.toLowerCase().trim();
       list = list.filter((j) => {
@@ -226,8 +226,7 @@
         cmp = a.raw.date.getTime() - b.raw.date.getTime();
         if (cmp === 0)
           cmp = (a.raw.startTime || "").localeCompare(b.raw.startTime || "");
-      } else if (sortKey === "charge") cmp = a.raw.charge - b.raw.charge;
-      else if (sortKey === "mode") cmp = a.mode.localeCompare(b.mode);
+      } else cmp = a.raw.charge - b.raw.charge;
       return sortAsc ? cmp : -cmp;
     });
 
@@ -242,12 +241,18 @@
   );
   let totalPages = $derived(Math.ceil(filteredJourneys.length / pageSize));
 
-  function toggleSort(key: string) {
+  function toggleSort(key: typeof sortKey) {
+    currentPageNum = 1;
     if (sortKey === key) sortAsc = !sortAsc;
     else {
       sortKey = key;
       sortAsc = true;
     }
+  }
+
+  function clearJourneySearch() {
+    searchQuery = "";
+    journeySearch?.focus();
   }
 
   function getModeLabel(mode: string): string {
@@ -622,43 +627,39 @@
 
   {#if activeTab === "journeys"}
     <!-- Journey filter pills -->
-    <div class="filter-pills">
-      {#each [{ id: "all", label: "All", count: $classifiedJourneys.length }, { id: "peak", label: "Peak", count: $classifiedJourneys.filter((j) => j.isPeak).length }, { id: "offpeak", label: "Off-Peak", count: $classifiedJourneys.filter((j) => !j.isPeak).length }, { id: "tube", label: "Tube", count: $classifiedJourneys.filter((j) => j.mode === "underground").length }, { id: "rail", label: "Rail", count: $classifiedJourneys.filter( (j) => ["national_rail", "overground", "elizabeth", "dlr"].includes(j.mode), ).length }, { id: "nrtube", label: "NR/Tube", count: $classifiedJourneys.filter((j) => j.mode === "nr_tube").length }, { id: "bus", label: "Bus & Tram", count: $classifiedJourneys.filter((j) => j.isBus).length }, { id: "capped", label: "Cap Hit", count: $classifiedJourneys.filter((j) => j.isCapHit).length }] as pill}
+    <div class="filter-pills" role="group" aria-label="Filter journeys">
+      {#each journeyFilters as pill (pill.id)}
         <button
           class="filter-pill"
           class:active={filterMode === pill.id}
+          aria-pressed={filterMode === pill.id}
           onclick={() => (filterMode = pill.id)}
         >
-          {pill.label} <span class="pill-count">{pill.count}</span>
+          {pill.label} <span class="pill-count">{($classifiedJourneys as MultiCardClassifiedJourney[]).filter(pill.matches).length}</span>
         </button>
       {/each}
     </div>
 
     <!-- Search Bar -->
-    <div
-      class="search-bar"
-      style="margin-bottom: 1rem; display: flex; gap: 0.5rem; align-items: center; width: 100%;"
-    >
-      <span
-        class="search-icon"
-        style="opacity: 0.6; font-size: 0.9rem; margin-left: 0.25rem;">🔍</span
-      >
+    <label class="journey-search-label" for="journey-search">Search journeys</label>
+    <div class="journey-search-bar">
       <input
-        type="text"
-        placeholder="Search station, route, or mode..."
+        id="journey-search"
+        type="search"
+        placeholder="Station, route or mode"
         class="input-field"
-        style="flex: 1; font-size: 0.85rem; padding: 0.5rem 0.75rem; border-radius: 8px; background: rgba(255, 255, 255, 0.03); border: 1px solid var(--color-border); color: var(--color-text);"
+        bind:this={journeySearch}
         bind:value={searchQuery}
       />
       {#if searchQuery}
-        <button
-          onclick={() => (searchQuery = "")}
-          style="background: none; border: none; color: var(--color-text-secondary); cursor: pointer; padding: 0 0.5rem; font-size: 0.85rem;"
-        >
+        <button type="button" onclick={clearJourneySearch} aria-label="Clear journey search">
           Clear
         </button>
       {/if}
     </div>
+    <p class="journey-result-count" role="status">
+      {filteredJourneys.length} {filteredJourneys.length === 1 ? "journey" : "journeys"}
+    </p>
 
     <!-- View Switcher (only for combined multi-card mode) -->
     {#if $activeCardId === "combined" && $cards.length > 1}
@@ -717,29 +718,41 @@
       </div>
     {/if}
 
-    {#if !($activeCardId === "combined" && $cards.length > 1) || journeyViewMode === "table"}
+    {#if filteredJourneys.length === 0}
+      <div class="journey-empty">
+        <h2>No matching journeys</h2>
+        <p>Try a different search or clear the filters.</p>
+        <button type="button" class="btn-secondary" onclick={() => { filterMode = "all"; clearJourneySearch(); }}>Clear filters</button>
+      </div>
+    {:else if !($activeCardId === "combined" && $cards.length > 1) || journeyViewMode === "table"}
       <!-- Standard Journey table -->
+      <p class="table-scroll-hint" id="journey-table-hint">Scroll across to see all columns.</p>
       <div
         class="table-container glass-card"
         style="padding: 0; overflow: hidden;"
       >
-        <div class="table-scroll">
+        <!-- svelte-ignore a11y_no_noninteractive_tabindex (Allow keyboard scrolling on narrow screens.) -->
+        <div class="table-scroll" role="region" aria-label="Journey history table" aria-describedby="journey-table-hint" tabindex="0">
           <table class="data-table">
             <thead>
               <tr>
                 {#if $activeCardId === "combined" && $cards.length > 1}
                   <th>Card</th>
                 {/if}
-                <th class="sortable" onclick={() => toggleSort("date")}>
-                  Date {sortKey === "date" ? (sortAsc ? "↑" : "↓") : ""}
+                <th scope="col" aria-sort={sortKey === "date" ? (sortAsc ? "ascending" : "descending") : undefined}>
+                  <button class="sort-button" type="button" onclick={() => toggleSort("date")}>
+                    Date <span aria-hidden="true">{sortKey === "date" ? (sortAsc ? "↑" : "↓") : "↕"}</span>
+                  </button>
                 </th>
                 <th>Time</th>
                 <th>Journey</th>
                 <th>Mode</th>
                 <th>Zones</th>
                 <th>Peak</th>
-                <th class="sortable" onclick={() => toggleSort("charge")}>
-                  Charge {sortKey === "charge" ? (sortAsc ? "↑" : "↓") : ""}
+                <th scope="col" aria-sort={sortKey === "charge" ? (sortAsc ? "ascending" : "descending") : undefined}>
+                  <button class="sort-button" type="button" onclick={() => toggleSort("charge")}>
+                    Charge <span aria-hidden="true">{sortKey === "charge" ? (sortAsc ? "↑" : "↓") : "↕"}</span>
+                  </button>
                 </th>
                 <th>Note</th>
               </tr>
@@ -844,7 +857,7 @@
               filteredJourneys.length,
             )} of {filteredJourneys.length} journeys
           </div>
-          <div class="flex items-center gap-1">
+          <div class="flex flex-wrap justify-center items-center gap-1">
             <button
               class="pagination-btn"
               disabled={currentPageNum === 1}
@@ -1081,8 +1094,7 @@
                         {#each group.journeys as j}
                           <div
                             class="timeline-node flex flex-col md:flex-row md:items-center justify-between gap-2 md:gap-4"
-                            style="position: relative; padding: 0.5rem 0.75rem 0.5rem 1.75rem; background: rgba(255,255,255,0.01); border: 1px solid rgba(255,255,255,0.02); border-left: 3px solid {j.cardColor ||
-                              'var(--color-oyster-blue)'}; border-radius: 4px;"
+                            style="position: relative; padding: 0.5rem 0.75rem 0.5rem 1.75rem; background: rgba(255,255,255,0.01); border: 1px solid rgba(255,255,255,0.02); border-radius: 4px;"
                           >
                             <!-- Colored dot on the line -->
                             <div
@@ -2093,7 +2105,7 @@
               {#if activeSim.netDifference > 0}
                 <div
                   class="glass-card"
-                  style="background: rgba(16, 185, 129, 0.08); border: 1px solid rgba(16, 185, 129, 0.25); border-radius: 12px; padding: 1rem; margin-bottom: 1.25rem; display: flex; align-items: flex-start; gap: 0.75rem; border-left: 4px solid #10b981;"
+                  style="background: rgba(16, 185, 129, 0.08); border: 1px solid rgba(16, 185, 129, 0.25); border-radius: 12px; padding: 1rem; margin-bottom: 1.25rem; display: flex; align-items: flex-start; gap: 0.75rem;"
                 >
                   <span style="font-size: 1.25rem; line-height: 1;">💡</span>
                   <div>
@@ -2117,7 +2129,7 @@
               <button
                 type="button"
                 class="glass-card"
-                style="background: rgba(251, 191, 36, 0.08); border: 1px solid rgba(251, 191, 36, 0.25); border-radius: 12px; padding: 1rem; margin-bottom: 1.25rem; display: flex; align-items: flex-start; gap: 0.75rem; border-left: 4px solid #fbbf24; cursor: pointer; text-align: left; font-family: inherit; font-size: inherit; color: inherit; width: 100%; outline: none;"
+                style="background: rgba(251, 191, 36, 0.08); border: 1px solid rgba(251, 191, 36, 0.25); border-radius: 12px; padding: 1rem; margin-bottom: 1.25rem; display: flex; align-items: flex-start; gap: 0.75rem; cursor: pointer; text-align: left; font-family: inherit; font-size: inherit; color: inherit; width: 100%;"
                 onclick={() => {
                   selectedSimCardId = $combinedSimulation.optimalCardId;
                 }}
@@ -2843,20 +2855,8 @@
     margin-bottom: 1rem;
   }
 
-  @media (max-width: 640px) {
-    .filter-pills {
-      flex-wrap: nowrap;
-      overflow-x: auto;
-      -webkit-overflow-scrolling: touch;
-      scrollbar-width: none;
-      padding-bottom: 0.25rem;
-    }
-    .filter-pills::-webkit-scrollbar {
-      display: none;
-    }
-  }
-
   .filter-pill {
+    min-height: 40px;
     padding: 0.375rem 0.875rem;
     border-radius: 999px;
     font-size: 0.775rem;
@@ -2879,7 +2879,26 @@
   .filter-pill.active {
     background: rgba(0, 159, 227, 0.1);
     border-color: rgba(0, 159, 227, 0.3);
-    color: var(--color-oyster-blue);
+    color: var(--color-oyster-blue-light);
+  }
+
+  .journey-search-label {
+    display: block;
+    margin-bottom: 0.4rem;
+    font-size: 0.85rem;
+    font-weight: 600;
+  }
+  .journey-search-bar { display: flex; gap: 0.5rem; align-items: center; }
+  .journey-search-bar input { flex: 1; min-width: 0; min-height: 44px; font-size: 1rem; }
+  .journey-search-bar input::-webkit-search-cancel-button { appearance: none; }
+  .journey-search-bar button { min-height: 44px; padding-inline: 0.5rem; color: var(--color-oyster-blue-light); cursor: pointer; }
+  .journey-result-count { margin: 0.55rem 0 1rem; color: var(--color-text-secondary); font-size: 0.8rem; }
+  .journey-empty { padding: 1.75rem 1rem; border: 1px solid var(--color-border); border-radius: 12px; }
+  .journey-empty h2 { font-weight: 700; }
+  .journey-empty p { color: var(--color-text-secondary); margin: 0.35rem 0 1rem; font-size: 0.9rem; }
+  .table-scroll-hint { display: none; color: var(--color-text-secondary); font-size: 0.75rem; }
+  @media (max-width: 680px) {
+    .table-scroll-hint { display: block; margin-top: 0.5rem; }
   }
 
   .pill-count {
@@ -2912,12 +2931,14 @@
     backdrop-filter: blur(12px);
   }
 
-  .sortable {
+  .sort-button {
     cursor: pointer;
     user-select: none;
+    padding-block: 0.25rem;
+    white-space: nowrap;
   }
-  .sortable:hover {
-    color: var(--color-oyster-blue);
+  .sort-button:hover {
+    color: var(--color-oyster-blue-light);
   }
 
   .date-cell {

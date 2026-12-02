@@ -1,365 +1,195 @@
+import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
 import { createServer } from 'vite';
-import path from 'path';
-import fs from 'fs';
-import { fileURLToPath } from 'url';
+import path from 'node:path';
+import fs from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
-const projectRoot = path.resolve(__dirname, '..');
-const outputDir = path.join(projectRoot, 'static', 'images', 'readme');
-
-if (!fs.existsSync(outputDir)) {
-  fs.mkdirSync(outputDir, { recursive: true });
-}
+const projectRoot = fileURLToPath(new URL('../', import.meta.url));
+const outputDir = path.join(projectRoot, 'static/images/readme');
+const desktop = { width: 1440, height: 1000 };
 
 async function launchBrowser() {
-  const options = {
-    headless: true,
-  };
-
-  // Attempt Microsoft Edge or Google Chrome if available, otherwise bundled chromium
-  try {
-    return await chromium.launch({ ...options, channel: 'msedge' });
-  } catch {
+  for (const channel of ['msedge', 'chrome', undefined]) {
     try {
-      return await chromium.launch({ ...options, channel: 'chrome' });
-    } catch {
-      return await chromium.launch(options);
+      return await chromium.launch({ headless: true, ...(channel ? { channel } : {}) });
+    } catch (error) {
+      if (!channel) throw error;
     }
   }
 }
 
 async function capture() {
-  let viteServer = null;
-  let browser = null;
-
+  let server;
+  let browser;
+  // Stage the complete set so a failed capture preserves the published images.
+  const stagingDir = await fs.mkdtemp(path.join(projectRoot, '.screenshots-'));
+  const captured = [];
+  const errors = [];
   try {
-    console.log('[INFO] Starting in-process Vite dev server...');
-    viteServer = await createServer({
-      root: projectRoot,
-      server: {
-        port: 0, // Auto-pick any free port
-      },
+    server = await createServer({
+      server: { host: '127.0.0.1', port: 0 },
+      optimizeDeps: { include: ['chart.js', 'papaparse'] },
     });
-    await viteServer.listen();
-
-    const address = viteServer.httpServer?.address();
-    const port = typeof address === 'object' && address ? address.port : 5173;
-    const baseUrl = `http://localhost:${port}`;
-    console.log(`[INFO] Vite dev server listening at ${baseUrl}`);
-
-    console.log('[INFO] Launching browser in dark mode (1440x900 @2x)...');
+    await server.listen();
+    const baseUrl = server.resolvedUrls.local[0];
+    console.log(`[INFO] Capturing from ${baseUrl}`);
     browser = await launchBrowser();
-
     const context = await browser.newContext({
-      viewport: { width: 1440, height: 900 },
-      deviceScaleFactor: 2, // Retina resolution for high-DPI screenshots
-      colorScheme: 'dark',
+      viewport: desktop, deviceScaleFactor: 1, colorScheme: 'dark',
+      locale: 'en-GB', timezoneId: 'Europe/London', reducedMotion: 'reduce',
     });
-
+    // Only built-in demo profiles, in a fresh context without personal storage.
     const page = await context.newPage();
-
-    console.log('[INFO] Navigating to Home...');
-    await page.goto(baseUrl, { waitUntil: 'networkidle' });
-    await page.waitForTimeout(1000);
-
-    // 1. Landing Page
-    console.log('[1/7] Capturing Landing Page -> oystersavings_landing.png');
-    await page.screenshot({
-      path: path.join(outputDir, 'oystersavings_landing.png'),
-      fullPage: false,
+    page.on('pageerror', error => errors.push(error.message));
+    await context.route('**/*', route => {
+      const url = new URL(route.request().url());
+      if (url.origin === new URL(baseUrl).origin || url.hostname === 'api.tfl.gov.uk') {
+        return route.continue();
+      }
+      errors.push(`Unexpected external request: ${url.origin}`);
+      return route.abort();
     });
+    page.setDefaultTimeout(15000);
 
-    // Capture the finished illustrative comparison, not a partly counted fare.
-    console.log('[INFO] Capturing desktop and mobile sample comparisons...');
-    const journeyChoices = page.getByRole('group', { name: 'Choose sample journeys' });
-    const fareChoices = page.getByRole('group', { name: 'Choose a sample comparison' });
-    await page.locator('.journey-vignette').scrollIntoViewIfNeeded();
-    await page.waitForTimeout(400);
-    await journeyChoices.getByRole('button', { name: 'Daily Tube + bus' }).click();
-    await page.locator('.monthly-example .savings-replay').waitFor({ state: 'visible', timeout: 30000 });
-    const ledgerCount = await page.locator('.ledger-heading span').innerText();
-    if (!/^(\d+) \/ \1$/.test(ledgerCount)) {
-      throw new Error(`Desktop comparison was captured before all journeys arrived: ${ledgerCount}`);
-    }
-    await page.locator('.journey-vignette').screenshot({
-      path: path.join(outputDir, 'sample_comparison_desktop.png'),
-    });
-
-    await page.setViewportSize({ width: 390, height: 844 });
-    await fareChoices.getByRole('button', { name: '18+ Student' }).click();
-    await page.locator('.monthly-example .savings-replay').waitFor({ state: 'visible', timeout: 30000 });
-    // Keep the sticky header from occluding an element taller than the viewport.
-    await page.addStyleTag({ content: '.top-bar { position: relative !important; }' });
-    await page.locator('.journey-vignette').screenshot({
-      path: path.join(outputDir, 'sample_comparison_mobile.png'),
-    });
-    await page.setViewportSize({ width: 1440, height: 900 });
-    await page.goto(baseUrl, { waitUntil: 'networkidle' });
-
-    // 2. Walkthrough Active Step
-    console.log('[2/7] Opening Walkthrough & Capturing -> walkthrough_active.png');
-    const startAnalysisBtn = page.locator('button:has-text("Generate Analysis")').first();
-    if (await startAnalysisBtn.isVisible()) {
-      await startAnalysisBtn.click();
-      await page.waitForTimeout(600);
-      await page.screenshot({
-        path: path.join(outputDir, 'walkthrough_active.png'),
-        fullPage: false,
-      });
+    async function settle() {
+      await page.evaluate(() => document.fonts.ready);
+      await page.locator('.card-switching-overlay, .loading-overlay').waitFor({ state: 'hidden' });
+      // Allow Chart.js and route transitions to finish rendering.
+      await page.waitForTimeout(1000);
     }
 
-    // 3. Load Demo Profile (Sarah) -> Analysis Page
-    console.log('[3/7] Loading Demo Profile (Sarah)...');
-    await page.goto(baseUrl, { waitUntil: 'networkidle' });
-    await page.waitForTimeout(500);
+    async function shot(name, { target, focus, fullPage = false } = {}) {
+      // Omit the demo notice only in documentation captures; restore it for UI actions.
+      const screenshotStyle = await page.addStyleTag({ content: '.demo-banner { display: none !important; }' });
+      try {
+        await settle();
+        assert.equal(await page.locator('.demo-banner:visible').count(), 0);
+        assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1),
+          `Horizontal page overflow in ${name}`);
+        await page.evaluate(() => {
+          if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+        });
+        if (focus) {
+          await focus.evaluate(element => window.scrollTo(0,
+            element.getBoundingClientRect().top + scrollY
+            - document.querySelector('.top-bar').getBoundingClientRect().height - 16));
+        } else if (!target) await page.evaluate(() => window.scrollTo(0, 0));
+        await page.mouse.move(0, 0);
+        const options = { path: path.join(stagingDir, name), animations: 'disabled' };
+        if (target) await target.screenshot(options);
+        else await page.screenshot({ ...options, fullPage });
+        captured.push(name);
+        console.log(`[${captured.length}] ${name}`);
+      } finally {
+        await screenshotStyle.evaluate(element => element.remove());
+      }
+    }
 
-    await page.getByRole('button', { name: 'Generate Analysis' }).click();
-    await page.getByRole('button', { name: 'Explore with sample journeys' }).click();
-    await page.locator('.btn-demo-load').first().waitFor({ state: 'visible' });
+    async function nav(name, heading) {
+      await page.getByRole('navigation', { name: 'Main navigation', exact: true })
+        .getByRole('link', { name, exact: true }).click();
+      await page.getByRole('heading', { name: heading, exact: true }).waitFor();
+    }
+
+    async function tab(name) {
+      await page.locator('.tab-btn').filter({ hasText: name }).click();
+      await page.locator('.tab-btn.active').filter({ hasText: name }).waitFor();
+    }
+
+    await page.goto(baseUrl, { waitUntil: 'networkidle' });
+    await page.getByRole('button', { name: 'Import journey history', exact: true }).waitFor();
+    await shot('oystersavings_landing.png');
+
+    await page.getByRole('button', { name: 'Import journey history', exact: true }).click();
+    await page.locator('#upload-journey-history').waitFor();
+    await shot('history_upload.png', { target: page.locator('#upload-journey-history') });
+    await page.getByRole('button', { name: 'Need your CSV? Export guide', exact: true }).click();
+    await page.getByRole('heading', { name: '1. Sign in to your TfL Account', exact: true }).waitFor();
+    await shot('walkthrough_active.png');
+    await page.getByRole('button', { name: 'Back to Start' }).click();
+    await page.getByRole('button', { name: 'Try sample analysis', exact: true }).click();
+    await page.getByRole('button', { name: /Load Sarah's Log/ }).waitFor();
+    await shot('demo_profiles.png');
     await page.getByRole('button', { name: /Load Sarah's Log/ }).click();
+    await page.getByRole('heading', { name: 'Journey Analysis', exact: true }).waitFor();
+    await tab('Insights');
+    await shot('analysis_tab.png');
+    await shot('analysis_insights.png', { focus: page.locator('.tab-nav') });
+    await tab('Discounted Fares');
+    await page.locator('#fare-type-select').selectOption('railcard');
+    await shot('analysis_savings.png', { focus: page.locator('.tab-nav') });
+    await tab('Cap Analysis');
+    await shot('analysis_caps.png', { focus: page.locator('.tab-nav') });
+    await tab('Journeys');
+    await page.locator('.data-table tbody tr').first().waitFor();
+    await shot('analysis_journeys.png', { focus: page.locator('.tab-nav') });
+    await nav('Overview', 'Dashboard');
+    await shot('dashboard_overview.png');
 
-    await page.waitForSelector('.stat-card, .analysis-page, .report-header, .insights-page', { timeout: 8000 });
-    await page.waitForTimeout(1500);
+    await nav('Compare', 'Product Comparison');
+    await tab('1 Week');
+    await shot('compare_tab.png');
+    await tab('1 Month');
+    await shot('compare_monthly.png', { fullPage: true });
 
-    // 3a. Analysis: Insights Tab
-    console.log('[3a/7] Capturing Analysis Insights Tab -> analysis_tab.png & analysis_insights.png');
-    const insightsTabBtn = page.locator('.tab-btn:has-text("Insights")').first();
-    if (await insightsTabBtn.isVisible()) {
-      await insightsTabBtn.click();
-      await page.waitForTimeout(800);
+    await nav('Planner', 'Journey Planner');
+    await page.locator('#sel-fare-type').selectOption('railcard');
+    // Use the app's current calendar month rather than stale fixed dates.
+    const start = await page.locator('#plan-start').inputValue();
+    const [year, month] = start.split('-').map(Number);
+    const monthPrefix = `${year}-${String(month).padStart(2, '0')}`;
+    await page.locator('#plan-start').fill(`${monthPrefix}-01`);
+    await page.locator('#plan-start').dispatchEvent('change');
+    await page.locator('#plan-end').fill(`${monthPrefix}-${new Date(year, month, 0).getDate()}`);
+    await page.locator('#plan-end').dispatchEvent('change');
+    await page.locator('.pattern-card button').first().waitFor();
+    let imports = 0;
+    while (await page.locator('.pattern-card button').count()) {
+      assert.ok(imports++ < 10, 'Detected routines did not disappear after import');
+      await page.locator('.pattern-card button').first().click();
     }
-    await page.screenshot({
-      path: path.join(outputDir, 'analysis_tab.png'),
-      fullPage: false,
-    });
-    await page.screenshot({
-      path: path.join(outputDir, 'analysis_insights.png'),
-      fullPage: false,
-    });
+    assert.ok(imports > 0, 'No detected routines were imported');
+    await page.locator('.day-spend-details').first().waitFor();
+    // Bus setup works locally and does not require a live station fare quote.
+    await page.locator('.calendar-cell').filter({ has: page.locator('.day-number', { hasText: /^15$/ }) }).click();
+    await page.getByRole('dialog', { name: 'Add travel routine or journey', exact: true }).waitFor();
+    await page.locator('#modal-rule-name').fill('Weekend bus trip');
+    await page.getByRole('button', { name: 'Bus / Tram (Flat Fare)' }).click();
+    await shot('planner_journey_setup.png');
+    await page.locator('.modal-footer .btn-primary').click();
+    await page.getByRole('dialog').waitFor({ state: 'hidden' });
+    await page.locator('.forecast-summary').waitFor();
+    await shot('planner_tab.png');
+    await shot('planner_calendar.png', { target: page.locator('.calendar-grid') });
+    // Responsive rendering remains checked without publishing mobile screenshots.
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.getByRole('button', { name: '📅 Calendar', exact: true }).click();
+    await page.locator('.planning-period').waitFor();
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1),
+      'Horizontal page overflow in the mobile planner');
+    await page.setViewportSize(desktop);
+    await page.getByRole('button', { name: 'Exit Demo' }).click();
+    await page.getByRole('button', { name: 'Try sample analysis', exact: true }).click();
+    await page.getByRole('button', { name: /Load Alex's Log/ }).click();
+    await page.getByRole('heading', { name: 'Journey Analysis', exact: true }).waitFor();
+    await page.getByRole('button', { name: 'Combined', exact: true }).click();
+    await shot('analysis_multiple_cards.png');
 
-    // 3b. Analysis: Discounted Fares (Savings) Tab with Railcard simulation
-    console.log('[3b/7] Capturing Analysis Discounted Fares -> analysis_savings.png');
-    const savingsTabBtn = page.locator('.tab-btn:has-text("Discounted Fares")').first();
-    if (await savingsTabBtn.isVisible()) {
-      await savingsTabBtn.click();
-      await page.waitForTimeout(600);
-
-      // Select National Railcard in savings if not already
-      const fareSelect = page.locator('#fare-type-select');
-      if (await fareSelect.isVisible()) {
-        await fareSelect.selectOption('railcard');
-        await page.waitForTimeout(800);
-      }
-
-      await page.screenshot({
-        path: path.join(outputDir, 'analysis_savings.png'),
-        fullPage: false,
-      });
-    }
-
-    // 3c. Analysis: Cap Analysis Tab
-    console.log('[3c/7] Capturing Analysis Cap Analysis -> analysis_caps.png');
-    const capsTabBtn = page.locator('.tab-btn:has-text("Cap Analysis")').first();
-    if (await capsTabBtn.isVisible()) {
-      await capsTabBtn.click();
-      await page.waitForTimeout(800);
-      await page.screenshot({
-        path: path.join(outputDir, 'analysis_caps.png'),
-        fullPage: false,
-      });
-    }
-
-    // 3d. Analysis: Journeys Table Tab
-    console.log('[3d/7] Capturing Analysis Journeys Table -> analysis_journeys.png');
-    const journeysTabBtn = page.locator('.tab-btn:has-text("Journeys")').first();
-    if (await journeysTabBtn.isVisible()) {
-      await journeysTabBtn.click();
-      await page.waitForTimeout(800);
-      await page.screenshot({
-        path: path.join(outputDir, 'analysis_journeys.png'),
-        fullPage: false,
-      });
-    }
-
-    // 4. Planner Page with National Railcard applied, full-month routines, and one-off journeys
-    console.log('[4/7] Navigating to Planner, Applying National Railcard & Populating Routines & One-offs...');
-    const plannerNav = page.locator('.nav-pill:has-text("Planner")').first();
-    await plannerNav.click();
-    await page.waitForSelector('.planner-page, .routine-builder, .planner-container, .calendar-grid', { timeout: 6000 });
-    await page.waitForTimeout(800);
-
-    // Apply National Railcard in Planner
-    const plannerFareSelect = page.locator('#sel-fare-type');
-    if (await plannerFareSelect.isVisible()) {
-      await plannerFareSelect.selectOption('railcard');
-      await page.waitForTimeout(600);
-    }
-
-    // Set the planning period to the current calendar month so all weeks are active.
-    const today = new Date();
-    const year = today.getFullYear();
-    const month = String(today.getMonth() + 1).padStart(2, '0');
-    const lastDay = new Date(year, today.getMonth() + 1, 0).getDate();
-    const startInput = page.locator('#plan-start');
-    if (await startInput.isVisible()) {
-      await startInput.fill(`${year}-${month}-01`);
-      await startInput.evaluate(e => e.dispatchEvent(new Event('change', { bubbles: true })));
-      await page.waitForTimeout(300);
-    }
-    const endInput = page.locator('#plan-end');
-    if (await endInput.isVisible()) {
-      await endInput.fill(`${year}-${month}-${String(lastDay).padStart(2, '0')}`);
-      await endInput.evaluate(e => e.dispatchEvent(new Event('change', { bubbles: true })));
-      await page.waitForTimeout(400);
-    }
-
-    // Import all detected routines available (populates Mon-Fri commutes, bus routes, weekend trips)
-    const importButtons = await page.locator('.detected-card button:has-text("Import"), button:has-text("Import")').all();
-    console.log(`[INFO] Found ${importButtons.length} detected routines to import in Planner`);
-    for (const btn of importButtons) {
-      if (await btn.isVisible()) {
-        await btn.click().catch(() => {});
-        await page.waitForTimeout(300);
-      }
-    }
-
-    // Add a couple of distinct one-off journeys.
-    // 1. One-off Tube trip on the 15th
-    console.log('[INFO] Adding One-off Tube Journey on the 15th...');
-    const day15Cell = page.locator('.calendar-cell').filter({ has: page.locator('.day-number:has-text("15")') }).first();
-    if (await day15Cell.isVisible()) {
-      await day15Cell.click();
-      await page.waitForSelector('.modal-overlay', { timeout: 4000 });
-      await page.waitForTimeout(300);
-
-      // Name
-      const nameInput = page.locator('#modal-rule-name');
-      if (await nameInput.isVisible()) {
-        await nameInput.fill('Covent Garden West End Trip');
-      }
-
-      // Origin Station
-      const originInput = page.locator('#modal-origin-station');
-      if (await originInput.isVisible()) {
-        await originInput.fill('South Wimbledon');
-        await page.waitForTimeout(400);
-        const originOpt = page.locator('.station-dropdown .station-option').first();
-        if (await originOpt.isVisible()) {
-          await originOpt.click();
-        }
-      }
-
-      // Destination Station
-      const destInput = page.locator('#modal-dest-station');
-      if (await destInput.isVisible()) {
-        await destInput.fill('Covent Garden');
-        await page.waitForTimeout(400);
-        const destOpt = page.locator('.station-dropdown .station-option').first();
-        if (await destOpt.isVisible()) {
-          await destOpt.click();
-        }
-      }
-
-      // Time Period -> Day Off-Peak (09:31-15:59)
-      const timeSelect = page.locator('#modal-time-period');
-      if (await timeSelect.isVisible()) {
-        await timeSelect.selectOption('09:31-15:59');
-      }
-
-      // Return Journey
-      const returnCheck = page.locator('#modal-is-return').first();
-      if (await returnCheck.isVisible()) {
-        await returnCheck.check().catch(() => {});
-      }
-
-      // Save
-      const saveBtn = page.locator('.modal-footer .btn-primary');
-      await saveBtn.click();
-      await page.waitForSelector('.modal-overlay', { state: 'detached', timeout: 5000 }).catch(() => {});
-      await page.waitForTimeout(400);
-    }
-
-    // 2. One-off Bus trip on the 16th
-    console.log('[INFO] Adding One-off Bus Journey on the 16th...');
-    const day16Cell = page.locator('.calendar-cell').filter({ has: page.locator('.day-number:has-text("16")') }).first();
-    if (await day16Cell.isVisible()) {
-      await day16Cell.click();
-      await page.waitForSelector('.modal-overlay', { timeout: 4000 });
-      await page.waitForTimeout(300);
-
-      // Name
-      const nameInput = page.locator('#modal-rule-name');
-      if (await nameInput.isVisible()) {
-        await nameInput.fill('Richmond Park Bus Trip');
-      }
-
-      // Select Bus / Tram
-      const busBtn = page.locator('.segment-btn:has-text("Bus / Tram")').first();
-      if (await busBtn.isVisible()) {
-        await busBtn.click();
-      }
-
-      // Save
-      const saveBtn = page.locator('.modal-footer .btn-primary');
-      await saveBtn.click();
-      await page.waitForSelector('.modal-overlay', { state: 'detached', timeout: 5000 }).catch(() => {});
-      await page.waitForTimeout(400);
-    }
-
-    // Ensure One-Off Journeys and Travel Routines accordions are both expanded in sidebar
-    const oneOffHeaderBtn = page.locator('button:has-text("One-off Journeys")').first();
-    if (await oneOffHeaderBtn.isVisible()) {
-      const isCollapsed = await oneOffHeaderBtn.innerText().then(t => t.includes('▶'));
-      if (isCollapsed) {
-        await oneOffHeaderBtn.click();
-        await page.waitForTimeout(300);
-      }
-    }
-
-    const routinesHeaderBtn = page.locator('button:has-text("Travel Routines")').first();
-    if (await routinesHeaderBtn.isVisible()) {
-      const isCollapsed = await routinesHeaderBtn.innerText().then(t => t.includes('▶'));
-      if (isCollapsed) {
-        await routinesHeaderBtn.click();
-        await page.waitForTimeout(300);
-      }
-    }
-
-    await page.evaluate(() => window.scrollTo(0, 0));
-    await page.waitForTimeout(1000);
-    console.log('[INFO] Capturing Planner Page -> planner_tab.png');
-    await page.screenshot({
-      path: path.join(outputDir, 'planner_tab.png'),
-      fullPage: false,
-    });
-
-    // 5. Compare Page
-    console.log('[5/7] Navigating to Compare -> compare_tab.png');
-    const compareNav = page.locator('.nav-pill:has-text("Compare")').first();
-    await compareNav.click();
-    await page.waitForSelector('.compare-page, .product-card, .matrix-container', { timeout: 5000 });
-    await page.waitForTimeout(1200);
-
-    await page.screenshot({
-      path: path.join(outputDir, 'compare_tab.png'),
-      fullPage: false,
-    });
-
-    console.log('\n✨ [DONE] Successfully captured all README screenshots into static/images/readme/!\n');
-  } catch (err) {
-    console.error('[ERROR] Screenshot generation failed:', err);
-    process.exitCode = 1;
+    assert.deepEqual(errors, [], 'Browser errors occurred during capture');
+    await fs.mkdir(outputDir, { recursive: true });
+    for (const name of captured) await fs.copyFile(path.join(stagingDir, name), path.join(outputDir, name));
+    console.log(`[DONE] Saved ${captured.length} screenshots to static/images/readme/`);
   } finally {
-    if (browser) {
-      await browser.close();
-    }
-    if (viteServer) {
-      console.log('[INFO] Closing Vite server...');
-      await viteServer.close();
-    }
+    if (browser) await browser.close();
+    if (server) await server.close();
+    assert.equal(path.dirname(path.resolve(stagingDir)), path.resolve(projectRoot));
+    assert.ok(path.basename(stagingDir).startsWith('.screenshots-'));
+    await fs.rm(stagingDir, { recursive: true, force: true });
   }
 }
 
-capture();
+capture().catch(error => {
+  console.error('[ERROR] Screenshot generation failed:', error);
+  process.exitCode = 1;
+});

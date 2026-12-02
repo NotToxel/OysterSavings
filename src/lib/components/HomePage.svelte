@@ -5,6 +5,7 @@
   import { fade, fly } from "svelte/transition";
   import FileUpload from "./FileUpload.svelte";
   import LandingRouteBackground from "./LandingRouteBackground.svelte";
+  import SingleFareFinder from "./SingleFareFinder.svelte";
   import { getSampleTransactions, sampleProductPence, type SamplePatternId, type SampleScenarioId, type SampleTransaction } from "$lib/data/sampleJourneyPreview";
   import {
     fileLoaded,
@@ -336,32 +337,40 @@
   }
 
   async function resetWalkthrough() {
+    const returnToDemo = showDemoProfiles;
     showWalkthrough = false;
     showDemoProfiles = false;
     walkthroughStep = 1;
     await tick();
-    window.scrollTo({ top: 0, behavior: "auto" });
+    if (returnToDemo) {
+      const trigger = document.getElementById("sample-profiles-button");
+      trigger?.scrollIntoView({ block: "center" });
+      trigger?.focus({ preventScroll: true });
+    } else {
+      window.scrollTo({ top: 0 });
+    }
   }
 
   async function openDemoProfiles() {
     showDemoProfiles = true;
     showWalkthrough = false;
     await tick();
-    window.scrollTo({ top: 0, behavior: "auto" });
+    window.scrollTo({ top: 0 });
+    document.getElementById("demo-profiles-title")?.focus({ preventScroll: true });
   }
 
-  function handleLoadDemo(profileId: string, profileName: string) {
+  async function handleLoadDemo(profileId: string, profileName: string) {
     if (loadingDemoProfileId) return;
     loadingDemoProfileId = profileId;
     loadingProfileName = profileName;
-    setTimeout(() => {
-      try {
-        loadDemoData(profileId);
-        void goto(resolve('/analysis/'));
-      } finally {
-        loadingDemoProfileId = null;
-      }
-    }, 40);
+    try {
+      await tick();
+      loadDemoData(profileId);
+      await tick();
+      await goto(resolve('/analysis/'), { invalidateAll: true });
+    } finally {
+      loadingDemoProfileId = null;
+    }
   }
 
   const demoProfiles = [
@@ -449,7 +458,7 @@
           <!-- Step Content -->
           <div class="step-content-container">
             <div class="demo-profiles-container" style="padding: 1.5rem 0;">
-              <h2 class="demo-section-title">✨ Try OysterSavings Demo Profiles</h2>
+              <h2 class="demo-section-title" id="demo-profiles-title" tabindex="-1">Choose a sample travel history</h2>
               <p class="demo-section-subtitle">
                 Don't have a TfL CSV export handy? Select a realistic London commuter profile below to explore the dashboard and optimization engine.
               </p>
@@ -488,32 +497,71 @@
         </div>
       </section>
     {:else if !showWalkthrough}
-      <div class="first-run animate-fade-in">
+      <div class="first-run">
         <LandingRouteBackground />
         <section class="first-run-intro" aria-labelledby="first-run-title">
-          <h1 id="first-run-title">Find the cheapest way to pay for your TfL travel.</h1>
-          <p class="intro-summary">
-            Compare pay as you go, caps, Railcard discounts and Travelcards
-            using your actual journeys.
-          </p>
+          <div class="hero-content">
+            <h1 id="first-run-title">Find the cheapest way to pay for TfL travel</h1>
+            <p class="intro-summary">
+              Compare pay as you go, discounts and Travelcards using your journey history,
+              or plan ahead to see what your future trips could cost.
+            </p>
 
-          <div class="hero-actions">
-            <button
-              class="generate-analysis"
-              aria-controls="upload-journey-history"
-              onclick={openUpload}
-            >
-              Import journey history
-              <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <path d="M5 12h14" />
-                <path d="m13 6 6 6-6 6" />
-              </svg>
-            </button>
-            <button class="github-cta" onclick={openDemoProfiles}>Try sample analysis</button>
+            <div class="hero-actions">
+              <button
+                class="generate-analysis"
+                aria-expanded={showUpload}
+                aria-controls={showUpload ? "upload-journey-history" : undefined}
+                onclick={openUpload}
+              >
+                Import journey history
+                <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <path d="M5 12h14" />
+                  <path d="m13 6 6 6-6 6" />
+                </svg>
+              </button>
+              <a class="planner-cta" href={resolve('/planner/')}>Open journey planner</a>
+            </div>
+
+            <div class="start-help">
+              <button class="text-action" onclick={openExportGuide}>How to export your TfL CSV</button>
+            </div>
+            <SingleFareFinder />
           </div>
+          <a class="example-link" href="#sample-analysis">
+            See a sample analysis
+            <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+              <path d="M12 4v15m-5-5 5 5 5-5" />
+            </svg>
+          </a>
+        </section>
 
-          <div class="start-help"><button class="text-action" onclick={openExportGuide}>Need your CSV? Export guide</button></div>
+        {#if showUpload}
+          <section
+            class="upload-shell animate-slide-up"
+            id="upload-journey-history"
+            bind:this={uploadSection}
+            aria-labelledby="upload-heading"
+          >
+            <div class="upload-shell-header">
+              <div>
+                <h2 id="upload-heading">Import journey history</h2>
+                <p>Most analyses take a few minutes, including live fare checks with TfL.</p>
+              </div>
+              <span class="local-processing">Processed locally</span>
+            </div>
+            <FileUpload />
+          </section>
+        {/if}
 
+        <section class="sample-analysis" id="sample-analysis" tabindex="-1" aria-labelledby="sample-analysis-title">
+          <div class="sample-analysis-heading">
+            <div>
+              <h2 id="sample-analysis-title">See how the comparison works</h2>
+              <p>Change the sample journeys or fare option to see how the costs compare.</p>
+            </div>
+            <button class="planner-cta" id="sample-profiles-button" onclick={openDemoProfiles}>Try sample analysis</button>
+          </div>
           <div class="journey-vignette" aria-label="Sample journey analysis and recommendation" use:startSavingsWhenVisible>
             <div class="journey-map">
               <div class="journey-route" aria-hidden="true">
@@ -727,41 +775,6 @@
             </article>
           </div>
         </section>
-
-        {#if showUpload}
-          <section
-            class="upload-shell animate-slide-up"
-            id="upload-journey-history"
-            bind:this={uploadSection}
-            aria-labelledby="upload-heading"
-          >
-            <div class="upload-shell-header">
-              <div>
-                <h2 id="upload-heading">Import journey history</h2>
-                <p>Most analyses take a few minutes, including live fare checks with TfL.</p>
-              </div>
-              <span class="local-processing">Processed locally</span>
-            </div>
-            <FileUpload />
-            <div class="first-run-actions">
-              <button class="text-action" onclick={openExportGuide}>
-                <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
-                  <circle cx="12" cy="12" r="9" />
-                  <path d="M9.8 9a2.35 2.35 0 0 1 4.4 1.15c0 1.85-2.2 2.1-2.2 3.6" />
-                  <path d="M12 17.25h.01" />
-                </svg>
-                How do I export my TfL CSV?
-              </button>
-              <button class="text-action" onclick={openDemoProfiles}>
-                <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
-                  <path d="M5 4h14v16H5z" />
-                  <path d="M8 8h8M8 12h8M8 16h5" />
-                </svg>
-                Explore with sample journeys
-              </button>
-            </div>
-          </section>
-        {/if}
 
         <section class="first-run-proof" aria-label="What OysterSavings provides">
           <div class="proof-heading">
@@ -1097,6 +1110,7 @@
           <span class="action-arrow">→</span>
         </a>
       </div>
+      <SingleFareFinder />
     </section>
   {/if}
 
@@ -1116,7 +1130,7 @@
 </div>
 
 <style>
-  .start-help { margin: 1rem auto 2rem; max-width: 42rem; color: var(--color-text-secondary); font-size: 0.85rem; line-height: 1.6; }
+  .start-help { margin-top: 0.5rem; }
   .home-page {
     max-width: 900px;
     margin: 0 auto;
@@ -1124,15 +1138,26 @@
 
   .first-run {
     position: relative;
-    padding: clamp(1.5rem, 5vw, 4rem) 0 2rem;
+    --home-scroll-offset: 6rem;
+    padding-bottom: 2rem;
   }
 
   .first-run-intro {
     position: relative;
     z-index: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
     width: min(100%, 880px);
+    min-height: calc(100svh - 6.5rem);
     margin: 0 auto;
+    padding: clamp(2rem, 6vh, 4rem) 0 1.75rem;
     text-align: center;
+  }
+
+  .hero-content {
+    width: 100%;
+    margin: auto 0;
   }
 
   .first-run-intro h1 {
@@ -1164,7 +1189,7 @@
   }
 
   .generate-analysis,
-  .github-cta {
+  .planner-cta {
     min-height: 46px;
     display: inline-flex;
     align-items: center;
@@ -1197,30 +1222,72 @@
     transform: translateY(-1px);
   }
 
-  .github-cta {
+  .planner-cta {
     color: var(--color-text-primary);
     background: #202a3b;
     border: 1px solid rgba(180, 202, 228, 0.42);
   }
 
-  .github-cta:hover {
+  .planner-cta:hover {
     color: white;
     background: #2a3950;
     border-color: rgba(213, 231, 248, 0.68);
     transform: translateY(-1px);
   }
 
-  .generate-analysis:focus-visible,
-  .github-cta:focus-visible {
-    outline: 3px solid rgba(0, 159, 227, 0.42);
-    outline-offset: 3px;
+  .example-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.55rem;
+    min-height: 44px;
+    margin-top: 2rem;
+    padding: 0.5rem 0.75rem;
+    color: var(--color-text-secondary);
+    font-size: 0.875rem;
+    font-weight: 600;
+    text-decoration: none;
+  }
+
+  .example-link:hover { color: var(--color-text-primary); }
+  .example-link svg { width: 18px; height: 18px; color: var(--color-oyster-blue-light); }
+
+  .sample-analysis {
+    position: relative;
+    width: min(100%, 880px);
+    margin: clamp(2rem, 5vw, 4rem) auto 0;
+    scroll-margin-top: var(--home-scroll-offset);
+  }
+
+  .sample-analysis:focus,
+  .demo-section-title[tabindex="-1"]:focus { outline: none; }
+
+  .sample-analysis-heading {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem 1.5rem;
+    margin-bottom: 1.25rem;
+  }
+
+  .sample-analysis-heading h2 {
+    margin: 0 0 0.4rem;
+    font-size: clamp(1.3rem, 3vw, 1.7rem);
+    font-weight: 700;
+    letter-spacing: -0.025em;
+  }
+
+  .sample-analysis-heading p {
+    margin: 0;
+    color: var(--color-text-secondary);
+    font-size: 0.9rem;
+    line-height: 1.6;
   }
 
   .journey-vignette {
     display: grid;
     grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.15fr);
     gap: 0;
-    margin: clamp(2.75rem, 6vw, 4.25rem) auto 0;
     text-align: left;
     border: 1px solid rgba(129, 164, 197, 0.2);
     border-radius: 16px;
@@ -1634,7 +1701,7 @@
 
   .upload-shell {
     width: min(100%, 680px);
-    scroll-margin-top: 6.5rem;
+    scroll-margin-top: var(--home-scroll-offset);
     margin: 2.25rem auto 0;
     padding: clamp(1rem, 3vw, 1.5rem);
     background: #101725;
@@ -1685,20 +1752,12 @@
     border-color: var(--color-oyster-blue);
   }
 
-  .first-run-actions {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 0.75rem 1.25rem;
-    flex-wrap: wrap;
-    padding-top: 1rem;
-  }
-
   .text-action {
     display: inline-flex;
     align-items: center;
     gap: 0.5rem;
-    padding: 0.35rem 0;
+    min-height: 44px;
+    padding: 0.35rem;
     background: transparent;
     border: 0;
     color: var(--color-text-secondary);
@@ -1711,12 +1770,6 @@
     text-decoration-color: transparent;
     text-underline-offset: 0.25rem;
     transition: color 0.16s ease, text-decoration-color 0.16s ease;
-  }
-
-  .text-action svg {
-    width: 17px;
-    height: 17px;
-    flex: 0 0 auto;
   }
 
   .text-action:hover {
@@ -1809,10 +1862,12 @@
     line-height: 1.45;
   }
 
+  @media (max-width: 1100px) {
+    .first-run { --home-scroll-offset: 9.75rem; }
+    .first-run-intro { min-height: calc(100svh - 9rem); }
+  }
+
   @media (max-width: 760px) {
-    .first-run {
-      padding-top: 1.25rem;
-    }
 
     .first-run-proof {
       grid-template-columns: 1fr;
@@ -1857,7 +1912,7 @@
     }
 
     .generate-analysis,
-    .github-cta {
+    .hero-actions .planner-cta {
       width: 100%;
     }
 
@@ -1873,11 +1928,6 @@
     .upload-shell :global(.upload-zone) {
       min-height: 196px;
       padding: 1.5rem 1rem;
-    }
-
-    .first-run-actions {
-      align-items: flex-start;
-      flex-direction: column;
     }
 
     .first-run-proof {
@@ -1904,7 +1954,7 @@
     .fare-track > span { transition: none; }
     .savings-replay { display: none; }
     .generate-analysis:hover,
-    .github-cta:hover { transform: none; }
+    .planner-cta:hover { transform: none; }
   }
 
   /* Dashboard */
@@ -2066,18 +2116,6 @@
     background: rgba(255, 255, 255, 0.02);
   }
 
-  .demo-card::before {
-    content: "";
-    position: absolute;
-    top: 0;
-    left: 0;
-    width: 100%;
-    height: 3px;
-    background: var(--profile-accent);
-    opacity: 0.7;
-    transition: opacity 0.3s ease;
-  }
-
   .demo-card:hover {
     transform: translateY(-4px);
     border-color: rgba(255, 255, 255, 0.15);
@@ -2085,10 +2123,6 @@
       0 12px 30px rgba(0, 0, 0, 0.3),
       0 0 15px rgba(255, 255, 255, 0.02);
     background: rgba(255, 255, 255, 0.04);
-  }
-
-  .demo-card:hover::before {
-    opacity: 1;
   }
 
   .demo-card-header {
@@ -2104,7 +2138,7 @@
     background: rgba(255, 255, 255, 0.03);
     padding: 0.4rem;
     border-radius: 12px;
-    border: 1px solid rgba(255, 255, 255, 0.05);
+    border: 1px solid color-mix(in srgb, var(--profile-accent) 45%, transparent);
   }
 
   .demo-name {
@@ -2680,7 +2714,7 @@
     border: 4px solid rgba(0, 159, 227, 0.2);
     border-top-color: var(--color-oyster-blue);
     border-right-color: #6f4390;
-    animation: spin 1s cubic-bezier(0.68, -0.55, 0.27, 1.55) infinite;
+    animation: spin 1s linear infinite;
   }
 
   .spinner-bar {
