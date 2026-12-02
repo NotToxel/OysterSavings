@@ -6,7 +6,7 @@ export function selectDirectionalFare(result: FareResult, preferredRoute = '', c
   const preferred = options.find(option => option.routeDescription === preferredRoute);
   const option = preferred ?? (cheapest
     ? [...options].sort((a, b) => a.peak + a.offPeak - b.peak - b.offPeak)[0]
-    : options.find(option => option.routeDescription === 'Default Route') ?? options[0]);
+    : options.find(option => /^default route(?:$| OR )/i.test(option.routeDescription)) ?? options[0]);
   const base = result.isFromApi && option
     ? result.baseOptions?.find(item => item.routeDescription === option.routeDescription)
     : undefined;

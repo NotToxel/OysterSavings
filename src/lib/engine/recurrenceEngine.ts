@@ -1,5 +1,7 @@
 // Recurrence Engine — recurring schedule builder + CSV pattern detection
 import type { ClassifiedJourney } from './journeyClassifier';
+import type { FareType } from '../data/fareData';
+import type { FareCorrectionReason } from './fareStations';
 
 export interface RecurrenceRule {
   id: string;
@@ -23,6 +25,11 @@ export interface RecurrenceRule {
   destinationStation?: string;  // NaPTAN ID
   originStationName?: string;   // Display name
   destinationStationName?: string;
+  originalOriginStation?: string;
+  originalDestinationStation?: string;
+  keepOriginalFareStations?: boolean;
+  fareCorrectionReason?: FareCorrectionReason;
+  quotedFareType?: FareType;
   exactFarePeak?: number;       // Cached API fare
   exactFareOffPeak?: number;
   exactBaseFarePeak?: number;   // Cached API base adult fare

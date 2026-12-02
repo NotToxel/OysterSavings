@@ -1,7 +1,10 @@
 <script lang="ts">
   import { tick, untrack } from 'svelte';
   import ForecastSummary from './ForecastSummary.svelte';
+  import FareStationCorrection from './FareStationCorrection.svelte';
+  import StationModeIcons from './StationModeIcons.svelte';
   import { selectDirectionalFare } from '$lib/engine/directionalFare';
+  import { resolveFareStations, sameFareStation, type FareCorrectionReason, type FareStations } from '$lib/engine/fareStations';
   import { modalFocus } from '$lib/actions/modalFocus';
   import {
     classifiedJourneys,
@@ -60,7 +63,6 @@
   } from "$lib/data/fareData";
   import {
     searchStations,
-    getModeBadges,
     formatZoneDisplay,
     getZoneColor,
     getStationByNaptan,
@@ -556,52 +558,81 @@
     };
   });
 
-  // Background task to automatically update saved rules with actual TfL API fares if they were estimated/unavailable before
+  // Refresh existing quotes and check older saved selections for equivalent stations.
   let ruleFareSyncId = 0;
   async function syncRuleFaresWithApi() {
     const syncId = ++ruleFareSyncId;
     const currentRules = [...$recurrenceRules];
     const cheapest = $useAlternativeFares;
     const fareType = $selectedFareType;
-    const updates = new Map<string, Partial<RecurrenceRule>>();
+    const updates = new Map<RecurrenceRule, Partial<RecurrenceRule>>();
     for (const rule of currentRules) {
       if (!rule.isAdvancedMode || !rule.originStation || !rule.destinationStation) continue;
-      const zones = getZoneRange(rule.originZone, rule.destinationZone);
-      const fallback = { peak: lookupFare(zones, true, rule.mode), offPeak: lookupFare(zones, false, rule.mode) };
-      const [outboundResult, returnResult] = await Promise.all([
-        lookupStationFare(rule.originStation, rule.destinationStation, fallback, cheapest, rule.mode, fareType),
-        rule.isReturn ? lookupStationFare(rule.destinationStation, rule.originStation, fallback, cheapest, rule.mode, fareType) : Promise.resolve(null),
-      ]);
+      const pair = getSavedFareStations(rule.originStation, rule.destinationStation);
+      const canCorrect = pair && !rule.originalOriginStation && !rule.keepOriginalFareStations && !sameFareStation(pair.from, pair.to);
+      const quote = canCorrect
+        ? await lookupPlannerFareStations(pair, Boolean(rule.isReturn), cheapest, fareType, rule.routeDescription, rule.returnRouteDescription)
+        : null;
+      const [outboundResult, returnResult] = quote?.result ?? await lookupPlannerFares(
+        rule.originStation, rule.destinationStation, getZoneRange(rule.originZone, rule.destinationZone),
+        rule.mode, Boolean(rule.isReturn), cheapest, fareType,
+      );
       if (syncId !== ruleFareSyncId) return;
       const outbound = selectDirectionalFare(outboundResult, rule.routeDescription, cheapest);
-      const inbound = returnResult ? selectDirectionalFare(returnResult, rule.returnRouteDescription || rule.routeDescription, cheapest) : null;
+      const inbound = returnResult ? selectDirectionalFare(returnResult, rule.returnRouteDescription || outbound.routeDescription, cheapest) : null;
+      const keepQuote = rule.quotedFareType === undefined || rule.quotedFareType === fareType;
       const values: Partial<RecurrenceRule> = {
-        exactFarePeak: outbound.isFromApi ? outbound.peak : undefined,
-        exactFareOffPeak: outbound.isFromApi ? outbound.offPeak : undefined,
-        exactBaseFarePeak: outbound.isFromApi ? outbound.basePeak : undefined,
-        exactBaseFareOffPeak: outbound.isFromApi ? outbound.baseOffPeak : undefined,
-        routeDescription: outbound.routeDescription,
-        returnExactFarePeak: inbound?.isFromApi ? inbound.peak : undefined,
-        returnExactFareOffPeak: inbound?.isFromApi ? inbound.offPeak : undefined,
-        returnExactBaseFarePeak: inbound?.isFromApi ? inbound.basePeak : undefined,
-        returnExactBaseFareOffPeak: inbound?.isFromApi ? inbound.baseOffPeak : undefined,
-        returnRouteDescription: inbound?.routeDescription,
+        quotedFareType: outbound.isFromApi || inbound?.isFromApi ? fareType : rule.quotedFareType,
+        exactFarePeak: outbound.isFromApi ? outbound.peak : keepQuote ? rule.exactFarePeak : undefined,
+        exactFareOffPeak: outbound.isFromApi ? outbound.offPeak : keepQuote ? rule.exactFareOffPeak : undefined,
+        exactBaseFarePeak: outbound.isFromApi ? outbound.basePeak : keepQuote ? rule.exactBaseFarePeak : undefined,
+        exactBaseFareOffPeak: outbound.isFromApi ? outbound.baseOffPeak : keepQuote ? rule.exactBaseFareOffPeak : undefined,
+        routeDescription: outbound.isFromApi ? outbound.routeDescription : rule.routeDescription,
+        returnExactFarePeak: inbound?.isFromApi ? inbound.peak : keepQuote ? rule.returnExactFarePeak : undefined,
+        returnExactFareOffPeak: inbound?.isFromApi ? inbound.offPeak : keepQuote ? rule.returnExactFareOffPeak : undefined,
+        returnExactBaseFarePeak: inbound?.isFromApi ? inbound.basePeak : keepQuote ? rule.returnExactBaseFarePeak : undefined,
+        returnExactBaseFareOffPeak: inbound?.isFromApi ? inbound.baseOffPeak : keepQuote ? rule.returnExactBaseFareOffPeak : undefined,
+        returnRouteDescription: inbound?.isFromApi ? inbound.routeDescription : rule.returnRouteDescription,
       };
-      if (Object.entries(values).some(([key, value]) => rule[key as keyof RecurrenceRule] !== value)) updates.set(rule.id, values);
+      if (quote?.reason) {
+        const { from, to } = quote.stations;
+        Object.assign(values, {
+          originStation: from.info.naptanId,
+          destinationStation: to.info.naptanId,
+          originStationName: from.info.name,
+          destinationStationName: to.info.name,
+          mode: determineModeFromStations(from, to),
+          originalOriginStation: rule.originStation,
+          originalDestinationStation: rule.destinationStation,
+          fareCorrectionReason: quote.reason,
+        });
+      }
+      if (Object.entries(values).some(([key, value]) => rule[key as keyof RecurrenceRule] !== value)) updates.set(rule, values);
     }
     if (syncId === ruleFareSyncId && updates.size > 0) {
-      $recurrenceRules = $recurrenceRules.map(rule => updates.has(rule.id) ? { ...rule, ...updates.get(rule.id) } : rule);
-      regenerate();
+      $recurrenceRules = $recurrenceRules.map(rule => updates.has(rule) ? { ...rule, ...updates.get(rule) } : rule);
     }
   }
 
   $effect(() => {
-    // Re-run advanced fare query and background sync when setting toggles
-    const cheapestOption = $useAlternativeFares;
     if (showRecurrenceModal) {
-      fetchAdvancedFare();
+      // Track quote inputs here, keeping the station correction itself out of the effect.
+      fareLookupOriginId;
+      fareLookupDestinationId;
+      newIsReturn;
+      advancedMode;
+      newMode;
+      $selectedFareType;
+      $useAlternativeFares;
+      untrack(fetchAdvancedFare);
     }
-    syncRuleFaresWithApi();
+  });
+
+  $effect(() => {
+    $recurrenceRules;
+    $selectedFareType;
+    $useAlternativeFares;
+    untrack(syncRuleFaresWithApi);
   });
 
 
@@ -730,6 +761,14 @@
   let returnFareResult = $state<ApiFareResult | null>(null);
   let returnRouteChoice = $state('');
   let advancedRequestId = 0;
+  let originalFareStations = $state<FareStations | null>(null);
+  let revertedFareStations = $state<FareStations | null>(null);
+  let fareCorrectionReason = $state<FareCorrectionReason | undefined>();
+  let keepOriginalFareStations = $state(false);
+  let fareLookupOriginId = $derived((originalFareStations?.from ?? selectedOriginStation)?.info.naptanId);
+  let fareLookupDestinationId = $derived((originalFareStations?.to ?? selectedDestStation)?.info.naptanId);
+  let sameStationSelected = $derived(Boolean(selectedOriginStation && selectedDestStation
+    && sameFareStation(selectedOriginStation, selectedDestStation)));
 
 
   let outsideZoneCapDetails = $derived.by(() => {
@@ -888,7 +927,7 @@
           });
           targetIndex = cheapestIdx;
         } else {
-          const defIdx = advancedFareResult.options.findIndex(o => o.routeDescription === 'Default Route');
+        const defIdx = advancedFareResult.options.findIndex(o => /^default route(?:$| OR )/i.test(o.routeDescription));
           targetIndex = defIdx !== -1 ? defIdx : 0;
         }
       }
@@ -947,6 +986,7 @@
   });
 
   function handleOriginSearch(query: string) {
+    resetFareStationCorrection();
     originStationQuery = query;
     selectedOriginStation = null;
     advancedFareResult = null;
@@ -960,6 +1000,7 @@
   }
 
   function handleDestSearch(query: string) {
+    resetFareStationCorrection();
     destStationQuery = query;
     selectedDestStation = null;
     advancedFareResult = null;
@@ -973,6 +1014,7 @@
   }
 
   function selectOriginStation(result: StationSearchResult) {
+    resetFareStationCorrection();
     selectedOriginStation = { key: result.key, info: result.info };
     originStationQuery = result.info.name;
     showOriginDropdown = false;
@@ -991,21 +1033,21 @@
     } else if (result.info.modes.includes("national_rail")) {
       newMode = "national_rail";
     }
-    fetchAdvancedFare();
   }
 
   function selectDestStation(result: StationSearchResult) {
+    resetFareStationCorrection();
     selectedDestStation = { key: result.key, info: result.info };
     destStationQuery = result.info.name;
     showDestDropdown = false;
     destStationResults = [];
     // Auto-fill zone
     newDestZone = result.info.zone;
-    fetchAdvancedFare();
   }
 
   function swapStations() {
     if (advancedMode) {
+      resetFareStationCorrection();
       const tempSelected = selectedOriginStation;
       selectedOriginStation = selectedDestStation;
       selectedDestStation = tempSelected;
@@ -1026,7 +1068,6 @@
       newOriginZone = newDestZone;
       newDestZone = tempZone;
 
-      fetchAdvancedFare();
     } else {
       const tempZone = newOriginZone;
       newOriginZone = newDestZone;
@@ -1034,16 +1075,96 @@
     }
   }
 
-  async function fetchAdvancedFare() {
+  function resetFareStationCorrection() {
+    originalFareStations = null;
+    revertedFareStations = null;
+    fareCorrectionReason = undefined;
+    keepOriginalFareStations = false;
+  }
+
+  function applyFareStations({ from, to }: FareStations) {
+    if (selectedOriginStation?.info.naptanId !== from.info.naptanId) {
+      selectedOriginStation = from;
+      originStationQuery = from.info.name;
+      newOriginZone = from.info.zone;
+    }
+    if (selectedDestStation?.info.naptanId !== to.info.naptanId) {
+      selectedDestStation = to;
+      destStationQuery = to.info.name;
+      newDestZone = to.info.zone;
+    }
+  }
+
+  function restoreFareStations() {
+    if (!originalFareStations || !selectedOriginStation || !selectedDestStation) return;
+    revertedFareStations = { from: selectedOriginStation, to: selectedDestStation };
+    applyFareStations(originalFareStations);
+    originalFareStations = null;
+    keepOriginalFareStations = true;
+    void fetchAdvancedFare();
+  }
+
+  function undoRestoreFareStations() {
+    if (!revertedFareStations || !selectedOriginStation || !selectedDestStation) return;
+    originalFareStations = { from: selectedOriginStation, to: selectedDestStation };
+    applyFareStations(revertedFareStations);
+    revertedFareStations = null;
+    keepOriginalFareStations = false;
+    void fetchAdvancedFare(true);
+  }
+
+  function getSavedFareStations(fromId?: string, toId?: string): FareStations | null {
+    const from = fromId && getStationByNaptan(fromId);
+    const to = toId && getStationByNaptan(toId);
+    return from && to ? { from, to } : null;
+  }
+
+  function lookupPlannerFares(from: string, to: string, zones: string, mode: RecurrenceRule['mode'], withReturn: boolean, cheapest: boolean, fareType: FareType) {
+    const fallback = { peak: lookupFare(zones, true, mode), offPeak: lookupFare(zones, false, mode) };
+    return Promise.all([
+      lookupStationFare(from, to, fallback, cheapest, mode, fareType),
+      withReturn ? lookupStationFare(to, from, fallback, cheapest, mode, fareType) : null,
+    ]);
+  }
+
+  function lookupPlannerFareStations(
+    original: FareStations, withReturn: boolean, cheapest: boolean, fareType: FareType,
+    outboundRouteChoice?: string, inboundRouteChoice?: string, useOriginal = false,
+  ) {
+    return resolveFareStations(
+      original,
+      ({ from, to }) => lookupPlannerFares(
+        from.info.naptanId!, to.info.naptanId!, getZoneRange(from.info.zone, to.info.zone),
+        determineModeFromStations(from, to), withReturn, cheapest, fareType,
+      ),
+      ([outbound, inbound], { from, to }) => {
+        const outboundRoute = selectDirectionalFare(outbound, outboundRouteChoice, cheapest);
+        return [outbound, inbound].filter(quote => quote !== null).map((quote, index) => {
+          if (!quote.isFromApi) return quote.reason === 'no_route' ? 'no_route' : null;
+          const route = index === 0 ? outboundRoute
+            : selectDirectionalFare(quote, inboundRouteChoice || outboundRoute.routeDescription, cheapest);
+          const contactlessOnly = Boolean(from.info.contactlessOnly || to.info.contactlessOnly
+            || quote.options?.find(option => option.routeDescription === route.routeDescription)?.contactlessOnly);
+          if (fareType !== 'none' && (contactlessOnly || !quote.passengerTypeMatched)) return null;
+          return { prices: { peak: route.peak, offPeak: route.offPeak }, contactlessOnly };
+        });
+      },
+      useOriginal,
+    );
+  }
+
+  async function fetchAdvancedFare(keepCorrection = false) {
     const requestId = ++advancedRequestId;
     const origin = selectedOriginStation;
     const destination = selectedDestStation;
     const withReturn = newIsReturn;
     const cheapest = $useAlternativeFares;
     const fareType = $selectedFareType;
+    const outboundRouteChoice = editRuleId ? $recurrenceRules.find(rule => rule.id === editRuleId)?.routeDescription : undefined;
+    const inboundRouteChoice = returnRouteChoice;
     advancedFareResult = null;
     returnFareResult = null;
-    if (!origin?.info.naptanId || !destination?.info.naptanId || !advancedMode || newMode === 'bus') {
+    if (!origin?.info.naptanId || !destination?.info.naptanId || !advancedMode || newMode === 'bus' || sameFareStation(origin, destination)) {
       advancedFareLoading = false;
       return;
     }
@@ -1054,13 +1175,20 @@
     };
     advancedFareLoading = true;
     try {
-      const [outbound, inbound] = await Promise.all([
-        lookupStationFare(origin.info.naptanId, destination.info.naptanId, fallback, cheapest, mode, fareType),
-        withReturn ? lookupStationFare(destination.info.naptanId, origin.info.naptanId, fallback, cheapest, mode, fareType) : Promise.resolve(null),
-      ]);
+      const current = { from: origin, to: destination };
+      const original = originalFareStations ?? current;
+      const { result: [outbound, inbound], stations, reason } = await lookupPlannerFareStations(
+        keepCorrection ? current : original, withReturn, cheapest, fareType,
+        outboundRouteChoice, inboundRouteChoice, keepOriginalFareStations || keepCorrection,
+      );
       if (requestId !== advancedRequestId) return;
       advancedFareResult = outbound;
       returnFareResult = inbound;
+      if (!keepCorrection && !keepOriginalFareStations) {
+        originalFareStations = stations === original ? null : original;
+        fareCorrectionReason = reason;
+        applyFareStations(stations);
+      }
     } catch {
       if (requestId !== advancedRequestId) return;
       const estimate: ApiFareResult = { ...fallback, basePeak: fallback.peak, baseOffPeak: fallback.offPeak, isFromApi: false, reason: 'api_error' };
@@ -2272,13 +2400,14 @@
   }
 
   function saveRule() {
+    if (advancedFareLoading) return;
     clampModalDates();
     if (
       advancedMode &&
       newMode !== "bus" &&
       (!selectedOriginStation ||
         !selectedDestStation ||
-        selectedOriginStation.info.naptanId === selectedDestStation.info.naptanId)
+        sameFareStation(selectedOriginStation, selectedDestStation))
     ) {
       return;
     }
@@ -2417,8 +2546,15 @@
             destinationStation: selectedDestStation.info.naptanId,
             originStationName: selectedOriginStation.info.name,
             destinationStationName: selectedDestStation.info.name,
+            ...(originalFareStations && {
+              originalOriginStation: originalFareStations.from.info.naptanId,
+              originalDestinationStation: originalFareStations.to.info.naptanId,
+              fareCorrectionReason,
+            }),
+            ...(keepOriginalFareStations && { keepOriginalFareStations: true }),
             ...(advancedFareResult &&
               advancedFareResult.isFromApi && {
+                quotedFareType: $selectedFareType,
                 exactFarePeak: selectedPeakFare,
                 exactFareOffPeak: selectedOffPeakFare,
                 exactBaseFarePeak: selectedBasePeakFare,
@@ -2448,11 +2584,11 @@
     showRecurrenceModal = false;
     resetForm();
 
-    // Background sync rules with API
-    syncRuleFaresWithApi();
   }
 
   function editRule(rule: RecurrenceRule) {
+    resetFareStationCorrection();
+    keepOriginalFareStations = rule.keepOriginalFareStations ?? false;
     editRuleId = rule.id;
     showScheduleOptions = true;
     returnRouteChoice = rule.returnRouteDescription ?? '';
@@ -2485,13 +2621,17 @@
       const oResults = searchStations(rule.originStationName, 1);
       const dResults = searchStations(rule.destinationStationName, 1);
       selectedOriginStation =
-        oResults.length > 0
+        (rule.originStation && getStationByNaptan(rule.originStation)) ||
+        (oResults.length > 0
           ? { key: oResults[0].key, info: oResults[0].info }
-          : null;
+          : null);
       selectedDestStation =
-        dResults.length > 0
+        (rule.destinationStation && getStationByNaptan(rule.destinationStation)) ||
+        (dResults.length > 0
           ? { key: dResults[0].key, info: dResults[0].info }
-          : null;
+          : null);
+      originalFareStations = getSavedFareStations(rule.originalOriginStation, rule.originalDestinationStation);
+      fareCorrectionReason = rule.fareCorrectionReason;
       if (
         rule.exactFarePeak !== undefined &&
         rule.exactFareOffPeak !== undefined
@@ -2710,6 +2850,7 @@
     returnRouteChoice = '';
     returnFareResult = null;
     advancedRequestId += 1;
+    resetFareStationCorrection();
     editRuleId = null;
     newRuleName = "";
     newOriginZone = defOriginZone;
@@ -2747,6 +2888,7 @@
   }
 
   function clearOriginStation() {
+    resetFareStationCorrection();
     selectedOriginStation = null;
     originStationQuery = "";
     originStationResults = [];
@@ -2755,6 +2897,7 @@
   }
 
   function clearDestStation() {
+    resetFareStationCorrection();
     selectedDestStation = null;
     destStationQuery = "";
     destStationResults = [];
@@ -2824,6 +2967,32 @@
     }, 50);
   }
 </script>
+
+{#snippet savedFareCorrection(rule: RecurrenceRule)}
+  {@const original = getSavedFareStations(rule.originalOriginStation, rule.originalDestinationStation)}
+  {@const corrected = getSavedFareStations(rule.originStation, rule.destinationStation)}
+  {#if original && corrected}
+    {@const hasOutbound = rule.exactFarePeak !== undefined && rule.exactFareOffPeak !== undefined}
+    {@const hasReturn = rule.returnExactFarePeak !== undefined && rule.returnExactFareOffPeak !== undefined}
+    {@const datedLegs = rule.intervalType === 'none' && hasOutbound && (!rule.isReturn || hasReturn)
+      ? $plannedJourneys.filter(journey => journey.ruleId === rule.id || journey.ruleId === `${rule.id}-return`) : []}
+    <FareStationCorrection {original} {corrected} reason={rule.fareCorrectionReason} />
+    {#if datedLegs.length}
+      <p class="saved-corrected-fare">TfL fare · £{datedLegs.reduce((total, leg) => total + getPlannedJourneyFare(leg), 0).toFixed(2)} before caps</p>
+    {:else}
+      {#if hasOutbound}
+        <p class="saved-corrected-fare">
+          {rule.isReturn ? 'Outbound TfL fare' : 'TfL fare'} · £{rule.exactFarePeak?.toFixed(2)} peak · £{rule.exactFareOffPeak?.toFixed(2)} off-peak
+        </p>
+      {/if}
+      {#if rule.isReturn && hasReturn}
+        <p class="saved-corrected-fare">
+          Return TfL fare · £{rule.returnExactFarePeak?.toFixed(2)} peak · £{rule.returnExactFareOffPeak?.toFixed(2)} off-peak
+        </p>
+      {/if}
+    {/if}
+  {/if}
+{/snippet}
 
 {#if showTransition}
   <div class="mode-transition-overlay">
@@ -3030,6 +3199,7 @@
                         )
                         .join(",")}
                     </div>
+                    {@render savedFareCorrection(rule)}
                     <div class="rule-meta" style="display: flex; gap: 0.35rem; align-items: center; margin-top: 0.3rem; flex-wrap: wrap;">
                       {#if isDisabled}
                         <span 
@@ -3225,6 +3395,7 @@
                         : ""}
                     {/if}
                   </div>
+                  {@render savedFareCorrection(rule)}
                     <div class="rule-meta" style="display: flex; gap: 0.35rem; align-items: center; margin-top: 0.3rem; flex-wrap: wrap;">
                       {#if isDisabled}
                         <span 
@@ -3907,9 +4078,7 @@
                       tabindex="-1"
                     >
                       <span class="station-display-name">{defaultHomeStation.info.name}</span>
-                      {#each defaultHomeStation.info.modes as mode}
-                        <img src="/images/{mode}.svg" alt={mode} class="mode-icon-inline small" title={mode} />
-                      {/each}
+                      <StationModeIcons modes={defaultHomeStation.info.modes} />
                       <span class="station-zone-badge small" style="color: {getZoneColor(defaultHomeStation.info.zone)}; border-color: {getZoneColor(defaultHomeStation.info.zone)}40; background: {getZoneColor(defaultHomeStation.info.zone)}15;"
                         >{formatZoneDisplay(defaultHomeStation.info)}</span
                       >
@@ -3974,9 +4143,7 @@
                         >
                           <span class="station-name">{result.info.name}</span>
                           <span class="station-option-meta">
-                            {#each result.info.modes as mode}
-                              <img src="/images/{mode}.svg" alt={mode} class="mode-icon-inline small" title={mode} />
-                            {/each}
+                            <StationModeIcons modes={result.info.modes} />
                             <span class="station-zone-badge small" style="color: {getZoneColor(result.info.zone)}; border-color: {getZoneColor(result.info.zone)}40; background: {getZoneColor(result.info.zone)}15;"
                               >{formatZoneDisplay(result.info)}</span
                             >
@@ -4185,7 +4352,6 @@
                   class:active={newMode !== "bus"}
                   onclick={() => {
                     newMode = "underground";
-                    fetchAdvancedFare();
                   }}
                 >
                   <span class="btn-icon">🚇</span> Tube / Rail
@@ -4330,9 +4496,7 @@
                   {#if selectedOriginStation && !showOriginDropdown}
                     <div class="station-selected-display" onclick={() => { originStationQuery = selectedOriginStation?.info.name ?? ''; showOriginDropdown = false; const el = document.getElementById('modal-origin-station'); if (el) el.focus(); }} onkeydown={(e) => { if (e.key === 'Enter' || e.key === ' ') { originStationQuery = selectedOriginStation?.info.name ?? ''; showOriginDropdown = false; const el = document.getElementById('modal-origin-station'); if (el) el.focus(); } }} role="button" tabindex="-1">
                       <span class="station-display-name">{selectedOriginStation.info.name}</span>
-                      {#each selectedOriginStation.info.modes as mode}
-                        <img src="/images/{mode}.svg" alt={mode} class="mode-icon-inline small" title={mode} />
-                      {/each}
+                      <StationModeIcons modes={selectedOriginStation.info.modes} />
                       {#if selectedOriginStation.info.outsideZone}
                         <span class="station-zone-badge small outside-zone-badge" style="color: #ec4899; border-color: rgba(236, 72, 153, 0.4); background: rgba(236, 72, 153, 0.15);"
                           >Outside Zones 1-9</span>
@@ -4387,9 +4551,7 @@
                         >
                           <span class="station-name">{result.info.name}</span>
                           <span class="station-option-meta">
-                            {#each result.info.modes as mode}
-                              <img src="/images/{mode}.svg" alt={mode} class="mode-icon-inline small" title={mode} />
-                            {/each}
+                            <StationModeIcons modes={result.info.modes} />
                             {#if result.info.outsideZone}
                               <span class="station-zone-badge small outside-zone-badge" style="color: #ec4899; border-color: rgba(236, 72, 153, 0.4); background: rgba(236, 72, 153, 0.15);"
                                 >Outside Zones 1-9</span>
@@ -4434,9 +4596,7 @@
                   {#if selectedDestStation && !showDestDropdown}
                     <div class="station-selected-display" onclick={() => { destStationQuery = selectedDestStation?.info.name ?? ''; showDestDropdown = false; const el = document.getElementById('modal-dest-station'); if (el) el.focus(); }} onkeydown={(e) => { if (e.key === 'Enter' || e.key === ' ') { destStationQuery = selectedDestStation?.info.name ?? ''; showDestDropdown = false; const el = document.getElementById('modal-dest-station'); if (el) el.focus(); } }} role="button" tabindex="-1">
                       <span class="station-display-name">{selectedDestStation.info.name}</span>
-                      {#each selectedDestStation.info.modes as mode}
-                        <img src="/images/{mode}.svg" alt={mode} class="mode-icon-inline small" title={mode} />
-                      {/each}
+                      <StationModeIcons modes={selectedDestStation.info.modes} />
                       {#if selectedDestStation.info.outsideZone}
                         <span class="station-zone-badge small outside-zone-badge" style="color: #ec4899; border-color: rgba(236, 72, 153, 0.4); background: rgba(236, 72, 153, 0.15);"
                           >Outside Zones 1-9</span>
@@ -4490,9 +4650,7 @@
                         >
                           <span class="station-name">{result.info.name}</span>
                           <span class="station-option-meta">
-                            {#each result.info.modes as mode}
-                              <img src="/images/{mode}.svg" alt={mode} class="mode-icon-inline small" title={mode} />
-                            {/each}
+                            <StationModeIcons modes={result.info.modes} />
                             {#if result.info.outsideZone}
                               <span class="station-zone-badge small outside-zone-badge" style="color: #ec4899; border-color: rgba(236, 72, 153, 0.4); background: rgba(236, 72, 153, 0.15);"
                                 >Outside Zones 1-9</span>
@@ -4512,9 +4670,22 @@
                 {/if}
               </div>
 
-              {#if advancedMode && selectedOriginStation && selectedDestStation && selectedOriginStation.info.naptanId === selectedDestStation.info.naptanId}
+              {#if advancedMode && sameStationSelected}
                 <div class="station-validation-error" style="color: var(--color-danger); font-size: 0.75rem; margin-top: -0.5rem; margin-bottom: 0.75rem; display: flex; align-items: center; gap: 0.25rem;">
                   <span>⚠️ Origin and Destination stations cannot be the same.</span>
+                </div>
+              {/if}
+              {#if selectedOriginStation && selectedDestStation && (originalFareStations || revertedFareStations)}
+                {@const currentPair = { from: selectedOriginStation, to: selectedDestStation }}
+                <div class="modal-station-correction">
+                  <FareStationCorrection
+                    original={originalFareStations ?? currentPair}
+                    corrected={revertedFareStations ?? currentPair}
+                    reason={fareCorrectionReason}
+                    restore={restoreFareStations}
+                    undo={undoRestoreFareStations}
+                    usingOriginal={keepOriginalFareStations}
+                  />
                 </div>
               {/if}
             {:else}
@@ -4713,7 +4884,7 @@
                     🔍 Querying TfL Live API...
                   {/if}
                 </span>
-              {:else if selectedOriginStation && selectedDestStation && selectedOriginStation.info.naptanId !== selectedDestStation.info.naptanId && advancedFareResult}
+              {:else if selectedOriginStation && selectedDestStation && !sameStationSelected && advancedFareResult}
                 {@const fareResult = advancedFareResult}
                 <div class="advanced-fare-preview-layout">
                   <div class="retrieved-fares-row">
@@ -4894,8 +5065,8 @@
           <button
             class="btn-primary"
             onclick={saveRule}
-            disabled={advancedFareLoading || (newIntervalType !== "none" && newDays.length === 0) || (advancedMode && newMode !== "bus" && (!selectedOriginStation || !selectedDestStation || selectedOriginStation.info.naptanId === selectedDestStation.info.naptanId || ($selectedFareType !== 'none' && (selectedOriginStation.info.contactlessOnly || selectedDestStation.info.contactlessOnly))))}
-            >{editRuleId ? "Save Routine" : "Add Routine"}</button
+            disabled={advancedFareLoading || (newIntervalType !== "none" && newDays.length === 0) || (advancedMode && newMode !== "bus" && (!selectedOriginStation || !selectedDestStation || sameStationSelected || ($selectedFareType !== 'none' && (selectedOriginStation.info.contactlessOnly || selectedDestStation.info.contactlessOnly))))}
+            >{newIntervalType === "none" ? (editRuleId ? "Save Journey" : "Add Journey") : (editRuleId ? "Save Routine" : "Add Routine")}</button
           >
         </div>
       </div>
@@ -5256,6 +5427,13 @@
   .period-controls .date-inputs { display: grid; grid-template-columns: auto minmax(0, 1fr) auto minmax(0, 1fr); gap: 0.75rem; align-items: center; }
   .period-controls .preset-buttons { grid-column: 1 / -1; }
   .advanced-fare-preview-layout { display: flex; flex-direction: column; width: 100%; text-align: left; }
+  .modal-station-correction { margin: -0.2rem 0 0.75rem; }
+  .saved-corrected-fare {
+    margin: 0.1rem 0 0;
+    color: var(--color-text-secondary);
+    font-size: 0.8125rem;
+    font-variant-numeric: tabular-nums;
+  }
   .retrieved-fares-row { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; }
   .retrieved-fares-row h4 { margin: 0; font-size: 0.95rem; font-weight: 650; color: var(--color-text-primary); }
   .fare-reference-rates { margin: 0.4rem 0 0; font-size: 0.75rem; line-height: 1.5; color: var(--color-text-secondary); }
@@ -6348,25 +6526,6 @@
   .station-clear-btn:hover {
     background: rgba(239, 68, 68, 0.2);
     color: #f87171;
-  }
-
-  /* Inline transport mode roundel SVG icons */
-  .mode-icon-inline {
-    width: 18px;
-    height: 18px;
-    flex-shrink: 0;
-    vertical-align: middle;
-    opacity: 0.9;
-    transition: opacity 0.15s ease;
-  }
-
-  .mode-icon-inline:hover {
-    opacity: 1;
-  }
-
-  .mode-icon-inline.small {
-    width: 14px;
-    height: 14px;
   }
 
   .mini-sync-toggle {

@@ -1,7 +1,7 @@
-import { getStationByNaptan, getStationInfo } from '../data/stationService';
 import type { ClassifiedJourney } from './journeyClassifier';
 import { calculateDiscountedFare, type FareType } from '../data/fareData';
 import { apiRetryStatus } from '../stores/stores';
+import { parseQuickFare, type QuickFarePassenger } from './quickFare';
 
 const CACHE_KEY = 'oystersavings_station_fare_cache';
 const MAX_CACHE_ENTRIES = 500;
@@ -11,6 +11,7 @@ export interface RouteOption {
   peak: number;
   offPeak: number;
   routeDescription: string;
+  contactlessOnly?: boolean;
 }
 
 export interface StationFare {
@@ -54,7 +55,7 @@ const sessionCache = new Map<string, StationFare>();
 const inFlightRequests = new Map<string, Promise<LiveFareResult>>();
 
 // Rate limiting
-let lastRequestTime = 0;
+let lastRequestTime = -Infinity;
 
 export function fareTypeToPassengerTypes(fareType: string): string[] {
   switch (fareType) {
@@ -114,8 +115,10 @@ function savePersistentCache(cache: CacheStore): void {
 }
 
 // Check if a cached fare is still valid (hasn't expired)
-function isCacheValid(fare: StationFare): boolean {
-  return Date.now() < fare.validUntil;
+function isCacheValid(fare: StationFare, fareType: string): boolean {
+  // Older builds cached estimated concessions until the adult fare expired.
+  return Date.now() < fare.validUntil
+    && (fare.passengerTypeMatched || fareTypeToPassengerTypes(fareType)[0] === 'Adult');
 }
 
 // Look up fare from cache layers (session → localStorage)
@@ -129,14 +132,14 @@ export function getCachedFare(
 
   // Layer 1: Session cache (fastest)
   let sessionHit = sessionCache.get(key);
-  if (sessionHit && isCacheValid(sessionHit)) {
+  if (sessionHit && isCacheValid(sessionHit, fareType)) {
     return sessionHit;
   }
 
   // Layer 2: localStorage persistent cache
   const persistentCache = loadPersistentCache();
   let persistentHit = persistentCache.entries[key];
-  if (persistentHit && isCacheValid(persistentHit)) {
+  if (persistentHit && isCacheValid(persistentHit, fareType)) {
     // Promote to session cache
     sessionCache.set(key, persistentHit);
     return persistentHit;
@@ -163,6 +166,7 @@ export function mergeRouteOptions(options: RouteOption[]): RouteOption[] {
   for (const opt of options) {
     const existing = merged.find(
       m => Math.abs(m.peak - opt.peak) < 0.001 && Math.abs(m.offPeak - opt.offPeak) < 0.001
+        && Boolean(m.contactlessOnly) === Boolean(opt.contactlessOnly)
     );
     if (existing) {
       if (!existing.routeDescription.includes(opt.routeDescription)) {
@@ -193,6 +197,7 @@ function parseTflFareResponse(
     ): { options: RouteOption[], validUntil: number } | null => {
       const rawOptions: RouteOption[] = [];
       let validUntil = Date.now() + 365 * 24 * 60 * 60 * 1000;
+      const acceptedTypes = new Set(types.map(type => type.toLowerCase()));
       
       for (const section of sourceData) {
         const s = section as Record<string, unknown>;
@@ -200,12 +205,15 @@ function parseTflFareResponse(
         if (!rows) continue;
         
         for (const row of rows) {
-          if (!types.includes(row.passengerType as string)) continue;
+          if (typeof row.passengerType !== 'string' || !acceptedTypes.has(row.passengerType.toLowerCase())) continue;
           
           const ticketsAvailable = row.ticketsAvailable as Array<Record<string, unknown>> | undefined;
           if (!ticketsAvailable) continue;
           
+          const startDateStr = row.startDate as string | undefined;
           const endDateStr = row.endDate as string | undefined;
+          if ((startDateStr && Date.parse(startDateStr) > Date.now())
+            || (endDateStr && Date.parse(endDateStr) <= Date.now())) continue;
           if (endDateStr) {
             const t = new Date(endDateStr).getTime();
             if (!isNaN(t) && t < validUntil) {
@@ -215,33 +223,21 @@ function parseTflFareResponse(
           
           const routeDescription = (row.routeDescription as string) || (row.displayName as string) || 'Default Route';
           const paygCosts: number[] = [];
+          let explicitPeak: number | undefined;
+          let explicitOffPeak: number | undefined;
           
           for (const ticket of ticketsAvailable) {
             const ticketType = ticket.ticketType as Record<string, unknown> | undefined;
             const ticketTime = ticket.ticketTime as Record<string, unknown> | undefined;
             const cost = parseFloat(ticket.cost as string);
-            if (isNaN(cost)) continue;
+            if (!Number.isFinite(cost) || cost < 0) continue;
             
             const typeDesc = (ticketType?.description as string || '').toLowerCase();
-            const timeDesc = (ticketTime?.description as string || '').toLowerCase();
-            
             if (!typeDesc.includes('pay as you go') && !typeDesc.includes('oyster')) continue;
-            
-            if (
-              timeDesc.includes('peak') && !timeDesc.includes('off')
-              || timeDesc.includes('0630') || timeDesc.includes('06:30')
-              || (timeDesc.includes('monday') && timeDesc.includes('friday'))
-            ) {
-              paygCosts.push(cost);
-            } else if (
-              timeDesc.includes('off peak') || timeDesc.includes('off-peak')
-              || timeDesc.includes('all other times')
-              || timeDesc.includes('at any time')
-            ) {
-              paygCosts.push(cost);
-            } else {
-              paygCosts.push(cost);
-            }
+            const timeType = (ticketTime?.type as string || '').trim().toLowerCase();
+            if (timeType === 'peak') explicitPeak = Math.max(explicitPeak ?? cost, cost);
+            if (/^off[- ]peak$/.test(timeType)) explicitOffPeak = Math.max(explicitOffPeak ?? cost, cost);
+            paygCosts.push(cost);
           }
           
           if (paygCosts.length > 0) {
@@ -257,14 +253,15 @@ function parseTflFareResponse(
             }
             
             let finalRouteDesc = routeDescription;
-            if (finalRouteDesc.toLowerCase() === 'default route') {
+            if (finalRouteDesc.trim().toLowerCase() === 'default route') {
               finalRouteDesc = 'Default Route';
             }
             
             rawOptions.push({
-              peak,
-              offPeak,
-              routeDescription: finalRouteDesc
+              peak: explicitPeak ?? peak,
+              offPeak: explicitOffPeak ?? offPeak,
+              routeDescription: finalRouteDesc,
+              contactlessOnly: row.contactlessPAYGOnlyFare === true,
             });
           }
         }
@@ -283,7 +280,9 @@ function parseTflFareResponse(
     if (!adultResult) return null;
     
     // 2. Parse target passenger types fares
-    let targetResult = concessionData ? parseForPassengerTypes(concessionData, targetPassengerTypes) : null;
+    let targetResult = targetPassengerTypes[0] === 'Adult'
+      ? adultResult
+      : concessionData ? parseForPassengerTypes(concessionData, targetPassengerTypes) : null;
     let passengerTypeMatched = true;
     
     if (!targetResult) {
@@ -315,7 +314,8 @@ function parseTflFareResponse(
         return {
           peak: peakDisc,
           offPeak: offPeakDisc,
-          routeDescription: opt.routeDescription
+          routeDescription: opt.routeDescription,
+          contactlessOnly: opt.contactlessOnly,
         };
       });
       targetResult = {
@@ -382,15 +382,13 @@ async function fetchRawFromTfl(
     }));
 
     // Rate limiting between requests
-    const now = Date.now();
-    const timeSinceLastRequest = now - lastRequestTime;
+    const now = performance.now();
     const cooldown = attempt === 1 ? REQUEST_COOLDOWN_MS : 500;
-    if (timeSinceLastRequest < cooldown) {
-      await new Promise(resolve => setTimeout(resolve, cooldown - timeSinceLastRequest));
-    }
-    lastRequestTime = Date.now();
+    const requestTime = Math.max(now, lastRequestTime + cooldown);
+    lastRequestTime = requestTime;
+    if (requestTime > now) await new Promise(resolve => setTimeout(resolve, requestTime - now));
 
-    const url = `https://api.tfl.gov.uk/StopPoint/${fromNaptan}/FareTo/${toNaptan}?passengerType=${passengerType}`;
+    const url = `https://api.tfl.gov.uk/StopPoint/${encodeURIComponent(fromNaptan)}/FareTo/${encodeURIComponent(toNaptan)}?passengerType=${encodeURIComponent(passengerType)}`;
 
     try {
       const controller = new AbortController();
@@ -456,6 +454,13 @@ async function fetchRawFromTfl(
   return { isError: true, reason: lastErrorReason };
 }
 
+export async function lookupQuickFare(from: string, to: string, passenger: QuickFarePassenger) {
+  const data = await fetchRawFromTfl(from, to, passenger);
+  if ('isError' in data) return data;
+  const fares = parseQuickFare(data, passenger);
+  return fares.routes.length ? fares : { isError: true, reason: 'no_route' } as const;
+}
+
 // Fetch concession/discount fares alongside Adult base fares in parallel
 async function fetchFromTfl(
   fromNaptan: string,
@@ -513,7 +518,9 @@ export async function lookupLiveStationFare(
   inFlightRequests.set(key, request);
   try {
     const result = await request;
-    if (!('isError' in result)) setCachedFare(fromNaptan, toNaptan, result, fareType);
+    if (!('isError' in result) && isCacheValid(result, fareType)) {
+      setCachedFare(fromNaptan, toNaptan, result, fareType);
+    }
     return result;
   } finally {
     inFlightRequests.delete(key);
@@ -562,7 +569,7 @@ export async function lookupStationFare(
     offPeak: fareResult.offPeak,
     routeDescription: fareResult.routeDescription || 'Default Route',
   }];
-  const defaultRoute = options.find(option => option.routeDescription === 'Default Route') ?? options[0];
+  const defaultRoute = options.find(option => /^default route(?:$| OR )/i.test(option.routeDescription)) ?? options[0];
   const selectedRoute = useAlternativeFares
     ? [...options].sort((a, b) => (a.peak + a.offPeak) - (b.peak + b.offPeak))[0]
     : defaultRoute;

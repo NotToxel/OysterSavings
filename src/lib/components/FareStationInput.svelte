@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { formatZoneDisplay, getModeBadges, searchStations, type StationSearchResult } from '$lib/data/stationService';
+  import { formatZoneDisplay, searchStations, type StationSearchResult } from '$lib/data/stationService';
+  import StationModeIcons from './StationModeIcons.svelte';
 
   let { label, station = $bindable(null) }: {
     label: string;
@@ -17,7 +18,7 @@
 
   function choose(match: StationSearchResult) {
     station = match;
-    query = match.info.name;
+    query = '';
     activeIndex = -1;
   }
 
@@ -54,7 +55,7 @@
     spellcheck="false"
     placeholder="Search stations"
     required
-    value={query}
+    value={station?.info.name ?? query}
     oninput={(event) => {
       query = event.currentTarget.value;
       station = null;
@@ -78,7 +79,10 @@
           onclick={() => choose(match)}
         >
           <span>{match.info.name}</span>
-          <small>{[...getModeBadges(match.info.modes), formatZoneDisplay(match.info)].filter(Boolean).join(' · ')}</small>
+          <small>
+            <StationModeIcons modes={match.info.modes} />
+            <span>{formatZoneDisplay(match.info)}</span>
+          </small>
         </button>
       {/each}
     </div>
@@ -130,6 +134,8 @@
 
   .suggestions small,
   .empty { color: var(--color-text-secondary); font-size: 0.75rem; }
+
+  .suggestions small { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem; }
 
   .empty { padding: 0.7rem; }
 </style>

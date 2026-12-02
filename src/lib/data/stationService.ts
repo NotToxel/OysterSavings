@@ -321,6 +321,7 @@ const MODE_LABELS: Record<string, string> = {
   overground: 'London Overground',
   dlr: 'DLR',
   elizabeth: 'Elizabeth line',
+  tram: 'Tram',
 };
 
 /**

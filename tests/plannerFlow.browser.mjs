@@ -6,31 +6,63 @@ const browser = await chromium.launch({ headless: true, ...(process.platform ===
 const baseUrl = process.env.OYSTER_TEST_URL ?? 'http://localhost:5173/';
 const artifacts = process.env.OYSTER_TEST_ARTIFACT_DIR;
 
-async function setup(returnPeak = 4.6, returnOffPeak = 3.7) {
+async function setup(returnPeak = 4.6, returnOffPeak = 3.7, selectTube = false, { oneOff = false, staleRailcardQuote = false } = {}) {
   const context = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
   const page = await context.newPage();
   await page.clock.setFixedTime(new Date(2026, 9, 17, 12));
   const errors = [];
   const directions = new Set();
+  const railcardRequests = new Set();
+  if (staleRailcardQuote) {
+    await page.addInitScript(() => {
+      localStorage.setItem('oystersavings_selected_fare_type', 'railcard');
+      localStorage.setItem('oystersavings_station_fare_cache', JSON.stringify({
+        lastUpdated: Date.now(),
+        entries: {
+          '910GBARNES-940GZZLUWLO-railcard': {
+            peak: 6.60, offPeak: 3.55, basePeak: 6.60, baseOffPeak: 5.40,
+            fromStation: '910GBARNES', toStation: '940GZZLUWLO',
+            fetchedAt: Date.now(), validUntil: Date.now() + 86400000,
+            isFromApi: true, passengerTypeMatched: false,
+            options: [
+              { peak: 6.60, offPeak: 3.55, routeDescription: 'Default Route' },
+              { peak: 6.50, offPeak: 3.55, routeDescription: 'Changing between National Rail and London Underground at Vauxhall' },
+            ],
+          },
+        },
+      }));
+    });
+  }
   page.on('pageerror', error => errors.push(error.message));
   await page.route('https://api.tfl.gov.uk/StopPoint/**/FareTo/**', async route => {
-    const reverse = route.request().url().includes('910GWATRLMN/FareTo/910GBARNES');
+    const url = route.request().url();
+    const passengerType = new URL(url).searchParams.get('passengerType');
+    if (passengerType === 'Railcard') railcardRequests.add(new URL(url).pathname);
+    const reverse = /(?:910GWATRLMN|940GZZLUWLO)\/FareTo\/910GBARNES/.test(url);
     directions.add(reverse ? 'return' : 'outbound');
-    const peak = reverse ? returnPeak : 4.6;
-    const offPeak = reverse ? returnOffPeak : 3.7;
-    await route.fulfill({ json: [{ rows: [{ passengerType: 'Adult', routeDescription: 'Default route', endDate: '2030-12-31T23:59:59', ticketsAvailable: [
-      { cost: String(offPeak), ticketType: { description: 'Pay as you go' }, ticketTime: { description: 'At all other times including public holidays.' } },
-      { cost: String(peak), ticketType: { description: 'Pay as you go' }, ticketTime: { description: 'Monday to Friday from 0630 to 0930 and from 1600 to 1900.' } },
+    const tube = selectTube && url.includes('940GZZLUWLO');
+    const peak = tube ? 6.6 : reverse ? returnPeak : 4.6;
+    const offPeak = passengerType === 'Railcard' ? (tube ? 3.55 : 2.45) : tube ? 5.4 : reverse ? returnOffPeak : 3.7;
+    await route.fulfill({ json: [{ rows: [{ passengerType, routeDescription: 'Default route', endDate: '2030-12-31T23:59:59', ticketsAvailable: [
+      { cost: String(offPeak), ticketType: { description: 'Pay as you go' }, ticketTime: { type: 'Off Peak', description: 'At all other times including public holidays.' } },
+      { cost: String(peak), ticketType: { description: 'Pay as you go' }, ticketTime: { type: 'Peak', description: 'Monday to Friday from 0630 to 0930 and from 1600 to 1900.' } },
     ] }] }] });
   });
   await page.goto(new URL('#planner', baseUrl).href);
-  await page.getByRole('button', { name: 'Set up my commute', exact: true }).click();
+  if (oneOff) {
+    await page.locator('.sidebar-section').filter({ hasText: 'One-off Journeys' })
+      .getByRole('button', { name: '+ Add', exact: true }).click();
+    await page.locator('#modal-rule-name').fill('Commute');
+    if (!staleRailcardQuote) await page.getByText('Add Return Journey', { exact: true }).click();
+  } else {
+    await page.getByRole('button', { name: 'Set up my commute', exact: true }).click();
+  }
   await page.locator('#modal-origin-station').fill('Barnes');
   await page.locator('#modal-origin-station').press('Enter');
-  await page.locator('#modal-dest-station').fill('London Waterloo');
+  await page.locator('#modal-dest-station').fill(selectTube ? 'Waterloo' : 'London Waterloo');
   await page.locator('#modal-dest-station').press('Enter');
   await page.locator('.fare-leg-breakdown').waitFor();
-  return { page, errors, directions };
+  return { page, errors, directions, railcardRequests };
 }
 
 async function savedRule(page) {
@@ -121,6 +153,150 @@ try {
   assert.equal(await asymmetric.page.locator('.day-spend-details').first().innerText(), '£9.80');
   assert.deepEqual(asymmetric.errors, []);
   console.log('PASS asymmetric return quote survives saving/forecast and legacy routines acquire independent reverse fares on reload');
+
+  const corrected = await setup(4.6, 3.7, true);
+  const correctedPage = corrected.page;
+  const correction = correctedPage.locator('.modal-station-correction');
+  await correction.getByText('Originally selected Waterloo.').waitFor();
+  assert.match(await correctedPage.locator('.fare-leg-breakdown').innerText(), /London Waterloo/);
+  const explanation = correction.getByRole('button', { name: 'Why was the station changed?' });
+  await explanation.scrollIntoViewIfNeeded();
+  const originalHeight = (await correction.boundingBox()).height;
+  await explanation.press('Enter');
+  const bubble = correction.getByText('TfL quoted a lower fare using another entry for the same station.');
+  await bubble.waitFor();
+  assert.equal((await correction.boundingBox()).height, originalHeight);
+  if (artifacts) {
+    await correctedPage.screenshot({ path: `${artifacts}/planner-station-correction.png` });
+  }
+  await explanation.press('Escape');
+  await bubble.waitFor({ state: 'hidden' });
+  assert.ok(await correctedPage.getByRole('dialog').isVisible());
+  await correction.getByRole('button', { name: 'Use original' }).click();
+  await correctedPage.getByText('Outbound rates: peak £6.60 · off-peak £5.40').waitFor();
+  await correction.getByRole('button', { name: 'Undo' }).click();
+  await correctedPage.getByText('Outbound rates: peak £4.60 · off-peak £3.70').waitFor();
+  await correctedPage.getByRole('button', { name: 'Add Routine', exact: true }).click();
+  await correctedPage.getByRole('dialog').waitFor({ state: 'hidden' });
+  const correctedRule = await savedRule(correctedPage);
+  assert.equal(correctedRule.destinationStation, '910GWATRLMN');
+  assert.equal(correctedRule.originalDestinationStation, '940GZZLUWLO');
+  assert.equal(correctedRule.fareCorrectionReason, 'cheaper');
+  assert.equal(correctedRule.exactFarePeak, 4.6);
+  assert.equal(correctedRule.returnExactFarePeak, 4.6);
+  await correctedPage.getByText('Outbound TfL fare · £4.60 peak · £3.70 off-peak').waitFor();
+  assert.equal(await correctedPage.locator('.day-spend-value').first().innerText(), '£9.20');
+
+  const oneOff = await setup(4.6, 3.7, true, { oneOff: true });
+  const oneOffCorrection = oneOff.page.locator('.modal-station-correction');
+  await oneOffCorrection.getByText('Originally selected Waterloo.').waitFor();
+  await oneOffCorrection.getByRole('button', { name: 'Use original' }).click();
+  await oneOff.page.getByText('Outbound rates: peak £6.60 · off-peak £5.40').waitFor();
+  await oneOffCorrection.getByRole('button', { name: 'Undo' }).click();
+  await oneOff.page.getByText('Outbound rates: peak £4.60 · off-peak £3.70').waitFor();
+  await oneOff.page.locator('#modal-journey-date').fill('2026-10-19');
+  await oneOff.page.getByRole('button', { name: 'Add Journey', exact: true }).click();
+  await oneOff.page.getByRole('dialog').waitFor({ state: 'hidden' });
+  assert.equal((await savedRule(oneOff.page)).destinationStation, '910GWATRLMN');
+  await oneOff.page.getByText('TfL fare · £9.20 before caps', { exact: true }).waitFor();
+  assert.equal(await oneOff.page.locator('.day-spend-value').first().innerText(), '£9.20');
+
+  await oneOff.page.evaluate(() => {
+    const key = 'oystersavings_advanced_recurrence_rules';
+    const rules = JSON.parse(localStorage.getItem(key));
+    rules[0].destinationStation = '940GZZLUWLO';
+    rules[0].destinationStationName = 'Waterloo';
+    rules[0].exactFarePeak = 6.6;
+    rules[0].returnExactFarePeak = 6.6;
+    delete rules[0].originalOriginStation;
+    delete rules[0].originalDestinationStation;
+    delete rules[0].fareCorrectionReason;
+    localStorage.setItem(key, JSON.stringify(rules));
+  });
+  await oneOff.page.reload();
+  await oneOff.page.getByText('TfL fare · £9.20 before caps', { exact: true }).waitFor();
+  assert.equal((await savedRule(oneOff.page)).destinationStation, '910GWATRLMN');
+
+  await oneOff.page.evaluate(() => localStorage.removeItem('oystersavings_station_fare_cache'));
+  await oneOff.page.addInitScript(() => Object.defineProperty(navigator, 'onLine', { get: () => false }));
+  await oneOff.page.reload();
+  await oneOff.page.getByText('TfL fare · £9.20 before caps', { exact: true }).waitFor();
+  assert.equal((await savedRule(oneOff.page)).returnExactFarePeak, 4.6);
+  assert.deepEqual(oneOff.errors, []);
+
+  const estimatedRailcard = await setup(4.6, 3.7, true, { oneOff: true, staleRailcardQuote: true });
+  await estimatedRailcard.page.locator('#modal-journey-date').fill('2026-12-03');
+  await estimatedRailcard.page.locator('.modal-station-correction').getByText('Originally selected Waterloo.').waitFor();
+  await estimatedRailcard.page.getByText('Outbound rates: peak £4.60 · off-peak £2.45').waitFor();
+  assert.match(await estimatedRailcard.page.locator('.fare-leg-breakdown').innerText(), /Barnes → London Waterloo[\s\S]*£4\.60/);
+  assert.ok(estimatedRailcard.railcardRequests.has('/StopPoint/910GBARNES/FareTo/940GZZLUWLO'));
+  assert.ok(estimatedRailcard.railcardRequests.has('/StopPoint/910GBARNES/FareTo/910GWATRLMN'));
+  await estimatedRailcard.page.getByRole('button', { name: 'Add Journey', exact: true }).click();
+  await estimatedRailcard.page.getByRole('dialog').waitFor({ state: 'hidden' });
+  const refreshedRailcardRule = await savedRule(estimatedRailcard.page);
+  assert.equal(refreshedRailcardRule.destinationStation, '910GWATRLMN');
+  assert.equal(refreshedRailcardRule.exactFarePeak, 4.6);
+  assert.equal(refreshedRailcardRule.exactFareOffPeak, 2.45);
+  assert.deepEqual(estimatedRailcard.errors, []);
+  console.log('PASS cached Railcard estimate is refreshed and the corrected fare is saved');
+
+  const reverseMoreExpensive = await setup(7, 6, true);
+  assert.equal(await reverseMoreExpensive.page.getByRole('button', { name: 'Use original' }).count(), 0);
+  assert.equal(await reverseMoreExpensive.page.locator('.estimated-total-row strong').innerText(), '£13.20');
+
+  await correctedPage.goto(baseUrl);
+  await correctedPage.setViewportSize({ width: 390, height: 844 });
+  await correctedPage.getByText('Check a single fare', { exact: true }).click();
+  const from = correctedPage.getByRole('combobox', { name: 'From' });
+  const to = correctedPage.getByRole('combobox', { name: 'To' });
+  await from.fill('Barnes');
+  await correctedPage.getByRole('option').filter({ hasText: /^Barnes\s/ }).first().click();
+  await to.fill('Waterloo');
+  await correctedPage.getByRole('option').filter({ hasText: /^Waterloo\s/ }).first().click();
+  await correctedPage.getByRole('button', { name: 'Check fare', exact: true }).click();
+  await correctedPage.getByText('Originally selected Waterloo.').waitFor();
+  assert.equal(await to.inputValue(), 'London Waterloo');
+  assert.ok(await correctedPage.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  const restoreOriginal = correctedPage.getByRole('button', { name: 'Use original' });
+  const tflFareFinder = correctedPage.getByRole('link', { name: 'Open TfL fare finder' });
+  for (const action of [restoreOriginal, tflFareFinder]) {
+    assert.equal(await action.evaluate(element => getComputedStyle(element).textDecorationLine), 'none');
+  }
+  assert.match(await tflFareFinder.getAttribute('href'), /^https:\/\/tfl\.gov\.uk\/.*\/single-fare-finder$/);
+  if (artifacts) {
+    await tflFareFinder.scrollIntoViewIfNeeded();
+    await correctedPage.screenshot({ path: `${artifacts}/single-fare-station-correction-mobile.png` });
+  }
+  await restoreOriginal.click();
+  await correctedPage.getByText('£6.60', { exact: true }).waitFor();
+  assert.equal(await to.inputValue(), 'Waterloo');
+  await correctedPage.getByRole('button', { name: 'Undo', exact: true }).click();
+  await correctedPage.locator('.fare-result').getByText('£4.60', { exact: true }).waitFor();
+  assert.equal(await to.inputValue(), 'London Waterloo');
+  await to.fill('Waterloo');
+  await correctedPage.getByRole('option').filter({ hasText: /^Waterloo\s/ }).first().click();
+  await from.fill('London Waterloo');
+  await correctedPage.getByRole('option').filter({ hasText: /^London Waterloo\s/ }).first().click();
+  await correctedPage.getByRole('button', { name: 'Check fare', exact: true }).click();
+  await correctedPage.getByText('Choose two different stations for this journey.').waitFor();
+  await correctedPage.route('https://api.tfl.gov.uk/StopPoint/940GZZDLGRE/FareTo/910GBARNES?**', route =>
+    route.fulfill({ status: 404, json: {} }),
+  );
+  await from.fill('Greenwich DLR');
+  await correctedPage.getByRole('option').filter({ hasText: /^Greenwich DLR Station\s/i }).first().click();
+  await to.fill('Barnes');
+  await correctedPage.getByRole('option').filter({ hasText: /^Barnes\s/ }).first().click();
+  await correctedPage.getByRole('button', { name: 'Check fare', exact: true }).click();
+  await correctedPage.getByText(/Originally selected Greenwich DLR Station/i).waitFor();
+  assert.match(await from.inputValue(), /^Greenwich Rail Station$/i);
+  await correctedPage.getByRole('button', { name: 'Why was the station changed?' }).click();
+  const mobileBubble = correctedPage.getByText('TfL found a fare using another entry for the same station. The original selection was missing a fare.');
+  await mobileBubble.waitFor();
+  const bubbleBounds = await mobileBubble.boundingBox();
+  assert.ok(bubbleBounds.x >= 0 && bubbleBounds.x + bubbleBounds.width <= 390);
+  if (artifacts) await correctedPage.screenshot({ path: `${artifacts}/single-fare-correction-popover-mobile.png` });
+  assert.deepEqual(corrected.errors, []);
+  console.log('PASS station correction, original selection, same-station validation and return quote protection');
 } finally {
   await browser.close();
 }

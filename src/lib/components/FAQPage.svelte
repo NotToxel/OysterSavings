@@ -38,6 +38,20 @@
       `,
     },
     {
+      id: "official-fare-guidance",
+      category: "getting-started",
+      question: "Where can I find official TfL fares and guidance?",
+      answerHtml: `
+        <ul>
+          <li><a href="https://tfl.gov.uk/fares/find-fares/tube-and-rail-fares/single-fare-finder" target="_blank" rel="noopener noreferrer">Single fares for Tube and rail</a></li>
+          <li><a href="https://tfl.gov.uk/how-to-pay/pay-as-you-go/fare-capping" target="_blank" rel="noopener noreferrer">Daily and weekly fare caps</a></li>
+          <li><a href="https://tfl.gov.uk/how-to-pay/discounts-and-photocards" target="_blank" rel="noopener noreferrer">Discounts and photocards</a></li>
+          <li><a href="https://tfl.gov.uk/how-to-pay/pay-the-right-fare" target="_blank" rel="noopener noreferrer">Unexpected charges</a></li>
+          <li><a href="https://tfl.gov.uk/how-to-pay/check-travel-costs/river-fares" target="_blank" rel="noopener noreferrer">River fares</a> and <a href="https://tfl.gov.uk/how-to-pay/check-travel-costs/london-cable-car-fares" target="_blank" rel="noopener noreferrer">cable car fares</a></li>
+        </ul>
+      `,
+    },
+    {
       id: "history-length",
       category: "getting-started",
       question: "How much journey history should I import?",

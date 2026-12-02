@@ -89,7 +89,7 @@ try {
   await to.press('Enter');
   await expect(fareResult.getByText('£4.60', { exact: true })).toHaveCount(0);
   await page.getByRole('button', { name: 'Check fare', exact: true }).click();
-  await expect(page.getByText('Choose two different stations.')).toBeVisible();
+  await expect(fareResult.getByText('Choose two different stations for this journey.')).toBeVisible();
 
   await page.getByRole('button', { name: 'Try sample analysis', exact: true }).click();
   await page.getByRole('button', { name: /Load Sarah/ }).click();
