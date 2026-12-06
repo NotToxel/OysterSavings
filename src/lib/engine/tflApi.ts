@@ -390,16 +390,14 @@ async function fetchRawFromTfl(
 
     const url = `https://api.tfl.gov.uk/StopPoint/${encodeURIComponent(fromNaptan)}/FareTo/${encodeURIComponent(toNaptan)}?passengerType=${encodeURIComponent(passengerType)}`;
 
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 8000);
     try {
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 8000); // 8s timeout for each attempt
-
       const response = await fetch(url, { signal: controller.signal });
-      clearTimeout(timeoutId);
 
       if (response.status === 429) {
         // Too Many Requests — wait longer before retry
-        await new Promise(resolve => setTimeout(resolve, 1000 * attempt));
+        if (attempt < maxRetries) await new Promise(resolve => setTimeout(resolve, 1000 * attempt));
         lastErrorReason = 'api_error';
         continue;
       }
@@ -438,7 +436,7 @@ async function fetchRawFromTfl(
         lastErrorReason = 'api_error';
       }
 
-      if (attempt < maxRetries) {
+      if (lastErrorReason !== 'offline' && attempt < maxRetries) {
         apiRetryStatus.update(state => ({
           ...state,
           [key]: { attempt, maxRetries, status: 'timeout' }
@@ -448,6 +446,8 @@ async function fetchRawFromTfl(
       }
       clearStatus();
       return { isError: true, reason: lastErrorReason };
+    } finally {
+      clearTimeout(timeoutId);
     }
   }
   clearStatus();
@@ -621,21 +621,21 @@ export async function preFetchLiveFaresForJourneys(
     return;
   }
 
-  console.log(`Pre-fetching live fares for ${uniquePairs.size} unique journey pairs...`);
-
-  let count = 0;
+  const pairs = uniquePairs.values();
   const total = uniquePairs.size;
+  let completed = 0;
 
-  for (const [, { from, to, mode }] of uniquePairs) {
-    try {
-      // Bypasses network request if already cached, otherwise fetches and caches
-      await lookupStationFare(from, to, { peak: 0, offPeak: 0 }, false, mode);
-    } catch (e) {
-      console.error(`Failed to pre-fetch fare from ${from} to ${to}:`, e);
-    }
-    count++;
-    if (onProgress) {
-      onProgress(count, total);
+  async function checkRoutes() {
+    for (const { from, to, mode } of pairs) {
+      try {
+        await lookupStationFare(from, to, { peak: 0, offPeak: 0 }, false, mode);
+      } catch {
+        // The fare calculator can use its bundled fares for this route.
+      }
+      onProgress?.(++completed, total);
     }
   }
+
+  // Overlap network waits while the shared TfL cooldown spaces out requests.
+  await Promise.all(Array.from({ length: Math.min(3, total) }, checkRoutes));
 }

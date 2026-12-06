@@ -78,10 +78,6 @@
 
     try {
       const content = await file.text();
-      progressText = 'Analyzing file structure...';
-      progressPercent = 20;
-      await new Promise(resolve => setTimeout(resolve, 150));
-
       const parseResult = parseCSV(content);
       importWarnings = parseResult.errors;
       if (parseResult.journeys.length === 0) {
@@ -89,17 +85,9 @@
         return;
       }
 
-      progressText = 'Filtering invalid and empty rows...';
-      progressPercent = 35;
-      await new Promise(resolve => setTimeout(resolve, 150));
-
       // Filter
       const filtered = filterJourneys(parseResult.journeys);
       filterSummary = getFilterSummary(filtered);
-
-      progressText = 'Classifying routes, stations, and modes...';
-      progressPercent = 50;
-      await new Promise(resolve => setTimeout(resolve, 150));
 
       if (filtered.valid.length === 0) {
         localParseErrors = ['No usable journeys remain after filtering. Choose a TfL export containing completed journeys.'];
@@ -108,19 +96,20 @@
       // Classify
       const classified = classifyAll(filtered.valid);
 
-      progressText = 'Establishing connection to TfL API...';
+      progressText = 'Checking available TfL fares…';
       progressPercent = 60;
-      await new Promise(resolve => setTimeout(resolve, 100));
 
       // Pre-fetch live fares
       await preFetchLiveFaresForJourneys(classified, (current, total) => {
-        progressText = `Fetching live TfL fares: route ${current} of ${total}...`;
+        if (total === 0) return;
+        progressText = `Checked ${current} of ${total} routes for live TfL fares…`;
         progressPercent = Math.round(60 + (current / total) * 30);
       });
 
       progressText = 'Calculating fares and daily/weekly caps...';
       progressPercent = 92;
-      await new Promise(resolve => setTimeout(resolve, 150));
+      // Let input and paint run before processing the fare results.
+      await new Promise<void>(resolve => setTimeout(resolve, 0));
 
       // Calculate fares
       const fares = calculateAllFares(classified);
@@ -132,10 +121,6 @@
       const dailyCaps = calculateDailyCaps(fares, discount);
       const weeklyCaps = calculateWeeklyCaps(dailyCaps, discount);
       const capSummaryResult = getCapSummary(dailyCaps, weeklyCaps);
-
-      progressText = 'Detecting recurring commute patterns...';
-      progressPercent = 98;
-      await new Promise(resolve => setTimeout(resolve, 100));
 
       // Detect commute patterns
       const patterns = detectCommutePatterns(classified);
@@ -333,7 +318,7 @@
 {/if}
 
 {#if imported && importWarnings.length > 0}
-  <details class="import-warnings"><summary>{importWarnings.length} import warnings — review skipped rows</summary>
+  <details class="import-warnings"><summary class="app-disclosure">{importWarnings.length} import warnings — review skipped rows</summary>
     {#each importWarnings as warning}<p>{warning}</p>{/each}
   </details>
 {/if}

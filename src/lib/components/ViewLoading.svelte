@@ -1,38 +1,27 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
-
   let { page }: { page: 'analysis' | 'planner' | 'compare' | 'faq' } = $props();
   const titles = { analysis: 'Journey Analysis', planner: 'Journey Planner', compare: 'Product Comparison', faq: 'Frequently Asked Questions' };
-  let visible = $state(false);
-
-  onMount(() => {
-    // Cached views open immediately; only show placeholders for a real wait.
-    const timer = window.setTimeout(() => visible = true, 120);
-    return () => window.clearTimeout(timer);
-  });
 </script>
 
-<section class="view-loading" aria-label={`Loading ${titles[page]}`} aria-busy="true">
+<section class="view-loading" aria-label={`Loading ${titles[page]}`}>
   <span class="visually-hidden" role="status">Loading {titles[page]}…</span>
-  {#if visible}
-    <div class="loading-layout" aria-hidden="true">
-      <h1>{titles[page]}</h1>
-      <div class="loading-summary">
-        <div class="loading-copy"><span class="placeholder heading"></span><span class="placeholder line"></span><span class="placeholder short-line"></span></div>
-        <span class="placeholder action"></span>
-      </div>
-      {#if page === 'planner'}
-        <div class="loading-calendar">
-          <div class="calendar-header"><span class="placeholder heading"></span><span class="placeholder action"></span></div>
-          <div class="calendar-grid">{#each Array(28) as _}<span class="placeholder calendar-day"></span>{/each}</div>
-        </div>
-      {:else}
-        <div class="loading-detail">
-          {#each Array(page === 'faq' ? 4 : 5) as _}<span class="placeholder detail-row"></span>{/each}
-        </div>
-      {/if}
+  <div class="loading-layout" aria-hidden="true">
+    <h1>{titles[page]}</h1>
+    <div class="loading-summary">
+      <div class="loading-copy"><span class="placeholder heading"></span><span class="placeholder line"></span><span class="placeholder short-line"></span></div>
+      <span class="placeholder action"></span>
     </div>
-  {/if}
+    {#if page === 'planner'}
+      <div class="loading-calendar">
+        <div class="calendar-header"><span class="placeholder heading"></span><span class="placeholder action"></span></div>
+        <div class="calendar-grid">{#each Array(28) as _}<span class="placeholder calendar-day"></span>{/each}</div>
+      </div>
+    {:else}
+      <div class="loading-detail">
+        {#each Array(page === 'faq' ? 4 : 5) as _}<span class="placeholder detail-row"></span>{/each}
+      </div>
+    {/if}
+  </div>
 </section>
 
 <style>

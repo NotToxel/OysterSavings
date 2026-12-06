@@ -3,12 +3,36 @@
   import { onMount } from 'svelte';
   import { goto, afterNavigate } from '$app/navigation';
   import { resolve } from '$app/paths';
-  import { page } from '$app/state';
+  import { navigating, page } from '$app/state';
+  import ViewLoading from '$lib/components/ViewLoading.svelte';
   import { navigation, legacyRoutes } from '$lib/navigation';
   import { hasData, isDemoMode, resetData, reportGeneratedAt, cards, weeklyCapResults } from '$lib/stores/stores';
   import { TFL_FARES_LAST_ROSE } from '$lib/data/fareData';
 
   let { children } = $props();
+
+  const loadingViews = {
+    '/analysis': 'analysis',
+    '/compare': 'compare',
+    '/planner': 'planner',
+    '/help': 'faq',
+  } as const;
+  type LoadingView = (typeof loadingViews)[keyof typeof loadingViews];
+  let pendingPath = $derived(
+    navigating.to?.route.id && navigating.to.url.pathname !== page.url.pathname
+      ? navigating.to.url.pathname
+      : undefined
+  );
+  let loadingPage = $state<LoadingView>();
+
+  $effect(() => {
+    const route = navigating.to?.route.id as keyof typeof loadingViews | null | undefined;
+    const view = pendingPath && route ? loadingViews[route] : undefined;
+    loadingPage = undefined;
+    if (!view) return;
+    const timer = window.setTimeout(() => { loadingPage = view; }, 160);
+    return () => window.clearTimeout(timer);
+  });
 
   onMount(() => {
     function migrateLegacyLink() {
@@ -88,6 +112,7 @@
           <a
             class="nav-pill"
             class:active={page.url.pathname === resolve(item.href)}
+            class:pending={pendingPath === resolve(item.href)}
             aria-current={page.url.pathname === resolve(item.href) ? 'page' : undefined}
             href={resolve(item.href)}
           >
@@ -105,7 +130,12 @@
 
   <!-- Main content -->
   <main class="main-content max-md:p-4" tabindex="-1">
-    {@render children()}
+    <div hidden={Boolean(pendingPath && loadingPage)}>
+      {@render children()}
+    </div>
+    {#if pendingPath && loadingPage}
+      <ViewLoading page={loadingPage} />
+    {/if}
   </main>
 
   <!-- Footer -->
@@ -449,5 +479,10 @@
       width: 16px;
       height: 16px;
     }
+  }
+
+  .nav-pill.pending {
+    outline: 1px solid var(--color-oyster-blue);
+    outline-offset: -1px;
   }
 </style>

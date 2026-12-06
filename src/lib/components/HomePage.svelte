@@ -19,7 +19,6 @@
     analysisPeriodText,
   } from "$lib/stores/stores";
   import { BUS_DAILY_CAP } from "$lib/data/fareRates";
-  import { loadDemoData } from "$lib/data/demoDataGenerator";
 
   let showStats = $derived($fileLoaded);
   let journeyCount = $derived($totalJourneys);
@@ -365,7 +364,7 @@
     loadingDemoProfileId = profileId;
     loadingProfileName = profileName;
     try {
-      await tick();
+      const { loadDemoData } = await import("$lib/data/demoDataGenerator");
       loadDemoData(profileId);
       await tick();
       await goto(resolve('/analysis/'), { invalidateAll: true });
