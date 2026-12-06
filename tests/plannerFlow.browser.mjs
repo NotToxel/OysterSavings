@@ -6,6 +6,18 @@ const browser = await chromium.launch({ headless: true, ...(process.platform ===
 const baseUrl = process.env.OYSTER_TEST_URL ?? 'http://localhost:5173/';
 const artifacts = process.env.OYSTER_TEST_ARTIFACT_DIR;
 
+async function chooseOption(page, id, label) {
+  await page.locator(`#${id}`).click();
+  await page.locator(`#${id}-list`).getByRole('option', { name: label, exact: true }).click();
+}
+
+async function enterJourneyDate(page, date) {
+  await page.locator('#modal-journey-date').click();
+  const entry = page.locator('#modal-journey-date-entry');
+  await entry.fill(date);
+  await entry.press('Enter');
+}
+
 async function setup(returnPeak = 4.6, returnOffPeak = 3.7, selectTube = false, { oneOff = false, staleRailcardQuote = false } = {}) {
   const context = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
   const page = await context.newPage();
@@ -77,15 +89,15 @@ try {
   assert.ok(directions.has('outbound') && directions.has('return'));
   const legs = page.locator('.fare-leg-breakdown > div');
   assert.match(await legs.nth(1).innerText(), /Z1 → Z3.*16:00-19:00.*Peak/);
-  await page.locator('#modal-time-period').selectOption('09:31-15:59');
+  await chooseOption(page, 'modal-time-period', '09:31 - 15:59');
   assert.equal(await total.innerText(), '£8.30');
-  await page.locator('#modal-time-period').selectOption('16:00-19:00');
+  await chooseOption(page, 'modal-time-period', '16:00 - 19:00');
   assert.equal(await total.innerText(), '£8.30');
   assert.match(await legs.nth(0).innerText(), /Off-peak/);
   assert.match(await legs.nth(1).innerText(), /· Peak/);
-  await page.locator('#modal-journey-type').selectOption('none');
+  await chooseOption(page, 'modal-journey-type', 'One-off Journey');
   assert.equal(await total.innerText(), '£7.40');
-  await page.locator('#modal-journey-type').selectOption('recurring');
+  await chooseOption(page, 'modal-journey-type', 'Recurring Routine');
   assert.equal(await total.innerText(), '£8.30');
   if (artifacts) {
     await page.locator('.fare-leg-breakdown').scrollIntoViewIfNeeded();
@@ -98,10 +110,40 @@ try {
   assert.equal(await page.locator('.planning-period').isVisible(), false);
   assert.ok(await page.locator('.planning-period-desktop').isVisible());
   assert.ok(await page.locator('.planning-period-desktop #plan-start').isVisible());
+  const comparison = page.locator('.student-comparison-card');
+  const compareOptions = comparison.getByRole('button', { name: 'Compare options', exact: true });
+  const comparisonRows = comparison.locator('tbody tr');
+  await compareOptions.click();
+  assert.equal(await comparisonRows.count(), 2);
+  const summaryRows = await comparisonRows.allTextContents();
+  const summaryLabels = await comparisonRows.locator('td:first-child').allTextContents();
+  assert.match(summaryRows[0], /PAYG/);
+  const showAllOptions = comparison.getByRole('button', { name: /Show all \d+ options/ });
+  const optionCount = Number((await showAllOptions.innerText()).match(/\d+/)[0]);
+  await showAllOptions.click();
+  assert.equal(await comparisonRows.count(), optionCount);
+  assert.deepEqual((await comparisonRows.locator('td:first-child').allTextContents()).slice(0, 2),
+    summaryLabels);
+  assert.ok(await comparison.getByRole('columnheader', { name: 'Pass price' }).isVisible());
+  await comparison.getByRole('button', { name: 'Show fewer options' }).click();
+  assert.deepEqual(await comparisonRows.allTextContents(), summaryRows);
+  await showAllOptions.click();
+  await comparison.getByRole('button', { name: 'Hide comparison' }).click();
+  await compareOptions.click();
+  assert.deepEqual(await comparisonRows.allTextContents(), summaryRows);
   if (artifacts) await page.screenshot({ path: `${artifacts}/planner-period-desktop-restored.png` });
   await page.setViewportSize({ width: 390, height: 844 });
   assert.equal(await page.locator('.planning-period-desktop').isVisible(), false);
   await page.getByRole('button', { name: '📅 Calendar', exact: true }).click();
+  assert.equal(await comparisonRows.count(), 2);
+  const comparisonWidth = await comparison.locator('.comparison-table-wrapper').evaluate(element => ({
+    visible: element.clientWidth,
+    content: element.scrollWidth,
+  }));
+  assert.ok(comparisonWidth.content <= comparisonWidth.visible + 1, JSON.stringify(comparisonWidth));
+  await showAllOptions.click();
+  assert.equal(await comparisonRows.count(), optionCount);
+  await comparison.getByRole('button', { name: 'Hide comparison' }).click();
   assert.ok(await page.locator('.planning-period').isVisible());
   assert.equal(await page.locator('.day-details-btn').count(), 0);
   const spend = page.locator('.day-spend-details').first();
@@ -119,6 +161,14 @@ try {
   await page.locator('.daily-cap-hovercard.pinned').waitFor();
   assert.equal(await page.getByRole('dialog', { name: 'Add travel routine or journey' }).count(), 0);
   await page.getByRole('button', { name: 'Close tooltip', exact: true }).click({ position: { x: 2, y: 2 } });
+  const journeySummary = page.getByRole('dialog', { name: 'Journey summary', exact: true });
+  await page.locator('.day-journey-count').first().press('Enter');
+  await journeySummary.waitFor();
+  assert.equal(await page.getByRole('dialog', { name: 'Daily cap details', exact: true }).count(), 0);
+  await journeySummary.getByRole('button', { name: /Edit routine for/ }).last().click();
+  await page.getByRole('dialog', { name: 'Edit travel routine' }).waitFor();
+  assert.equal(await journeySummary.count(), 0);
+  await page.getByRole('button', { name: 'Close routine setup' }).click();
   for (const name of ['🚇 Journeys', '⚙️ Settings']) {
     await page.getByRole('button', { name, exact: true }).click();
     assert.ok(await page.locator('.planning-period').isVisible());
@@ -176,6 +226,9 @@ try {
   await correctedPage.getByText('Outbound rates: peak £6.60 · off-peak £5.40').waitFor();
   await correction.getByRole('button', { name: 'Undo' }).click();
   await correctedPage.getByText('Outbound rates: peak £4.60 · off-peak £3.70').waitFor();
+  for (const day of ['Mon', 'Fri']) {
+    await correctedPage.locator('.day-selector').getByRole('button', { name: day, exact: true }).click();
+  }
   await correctedPage.getByRole('button', { name: 'Add Routine', exact: true }).click();
   await correctedPage.getByRole('dialog').waitFor({ state: 'hidden' });
   const correctedRule = await savedRule(correctedPage);
@@ -186,6 +239,30 @@ try {
   assert.equal(correctedRule.returnExactFarePeak, 4.6);
   await correctedPage.getByText('Outbound TfL fare · £4.60 peak · £3.70 off-peak').waitFor();
   assert.equal(await correctedPage.locator('.day-spend-value').first().innerText(), '£9.20');
+  const card = correctedPage.locator('.rule-card').filter({ hasText: 'Outbound TfL fare' });
+  for (const width of [1440, 390, 320]) {
+    await correctedPage.setViewportSize({ width, height: 844 });
+    if (width === 390) {
+      await correctedPage.getByRole('button', { name: '🚇 Journeys', exact: true }).click();
+    }
+    await card.waitFor();
+    assert.match(await card.locator('.rule-detail').innerText(), /Tu,We,Th/);
+    const layout = await card.evaluate(element => {
+      const details = element.querySelector('.rule-detail').getBoundingClientRect();
+      const actions = element.querySelector('.rule-actions').getBoundingClientRect();
+      const fare = element.querySelector('.saved-corrected-fare').getBoundingClientRect();
+      return {
+        detailsWidth: details.width,
+        cardWidth: element.clientWidth,
+        fareTop: fare.top,
+        actionsBottom: actions.bottom,
+        overflow: element.scrollWidth - element.clientWidth,
+      };
+    });
+    assert.ok(layout.detailsWidth > layout.cardWidth / 2, JSON.stringify({ width, ...layout }));
+    assert.ok(layout.fareTop >= layout.actionsBottom && layout.overflow <= 1, JSON.stringify({ width, ...layout }));
+  }
+  await correctedPage.setViewportSize({ width: 1440, height: 1000 });
 
   const oneOff = await setup(4.6, 3.7, true, { oneOff: true });
   const oneOffCorrection = oneOff.page.locator('.modal-station-correction');
@@ -194,7 +271,7 @@ try {
   await oneOff.page.getByText('Outbound rates: peak £6.60 · off-peak £5.40').waitFor();
   await oneOffCorrection.getByRole('button', { name: 'Undo' }).click();
   await oneOff.page.getByText('Outbound rates: peak £4.60 · off-peak £3.70').waitFor();
-  await oneOff.page.locator('#modal-journey-date').fill('2026-10-19');
+  await enterJourneyDate(oneOff.page, '19/10/2026');
   await oneOff.page.getByRole('button', { name: 'Add Journey', exact: true }).click();
   await oneOff.page.getByRole('dialog').waitFor({ state: 'hidden' });
   assert.equal((await savedRule(oneOff.page)).destinationStation, '910GWATRLMN');
@@ -225,7 +302,7 @@ try {
   assert.deepEqual(oneOff.errors, []);
 
   const estimatedRailcard = await setup(4.6, 3.7, true, { oneOff: true, staleRailcardQuote: true });
-  await estimatedRailcard.page.locator('#modal-journey-date').fill('2026-12-03');
+  await enterJourneyDate(estimatedRailcard.page, '03/12/2026');
   await estimatedRailcard.page.locator('.modal-station-correction').getByText('Originally selected Waterloo.').waitFor();
   await estimatedRailcard.page.getByText('Outbound rates: peak £4.60 · off-peak £2.45').waitFor();
   assert.match(await estimatedRailcard.page.locator('.fare-leg-breakdown').innerText(), /Barnes → London Waterloo[\s\S]*£4\.60/);

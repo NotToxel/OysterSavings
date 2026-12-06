@@ -629,7 +629,7 @@
                     💳 Confirm & Add as New Card
                   </button>
                 {:else}
-                  <button class="decision-btn different-card primary-action" disabled title="Maximum {MAX_CARDS} cards reached">
+                  <button class="decision-btn different-card primary-action tooltip" disabled data-tooltip="Maximum {MAX_CARDS} cards reached">
                     💳 Add as New Card (Max {MAX_CARDS} reached)
                   </button>
                 {/if}

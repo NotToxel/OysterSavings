@@ -1,4 +1,5 @@
 <script lang="ts">
+  import SelectField from '$lib/components/SelectField.svelte';
   import {
     productComparison, classifiedJourneys,
     includeStudentPhotocardFee, selectedFareType,
@@ -17,13 +18,13 @@
     STUDENT_BUS_PASS_WEEKLY, STUDENT_BUS_PASS_MONTHLY, STUDENT_BUS_PASS_ANNUAL,
     type FareType
   } from '$lib/data/fareData';
-  import { Chart, registerables } from 'chart.js';
+  import type { Chart } from 'chart.js';
   import { journeyUsesContactlessOnlyStation } from '$lib/data/stationService';
-
-  Chart.register(...registerables);
 
   let activeSpan = $state<'weekly' | 'monthly' | 'annual'>('monthly');
   let chartCanvas = $state<HTMLCanvasElement>();
+  let comparisonChart = $state.raw<Chart<"bar">>();
+  let chartUnavailable = $state(false);
   let showPriceReference = $state(false);
   const comparisonPeriods = [
     { value: 'weekly', label: '1 Week' },
@@ -235,48 +236,77 @@
   });
 
   $effect(() => {
-    if (chartCanvas && chartData?.datasets.length) {
+    const canvas = chartCanvas;
+    if (!canvas) return;
 
-      const chart = new Chart(chartCanvas, {
-        type: 'bar',
-        data: chartData,
-        options: {
-          responsive: true,
-          maintainAspectRatio: false,
-          plugins: {
-            legend: { display: false },
-            tooltip: {
-              backgroundColor: 'rgba(17, 24, 39, 0.95)',
-              titleColor: '#f1f5f9',
-              bodyColor: '#94a3b8',
-              borderColor: 'rgba(255, 255, 255, 0.1)',
-              borderWidth: 1,
-              padding: 12,
-              titleFont: { family: 'Inter', weight: 'bold' as const },
-              bodyFont: { family: 'Inter' },
-              callbacks: {
-                label: (ctx: any) => `${ctx.dataset.label}: £${ctx.raw.toFixed(2)}`,
+    chartUnavailable = false;
+    let cancelled = false;
+    // Give the comparison controls and prices a frame before initializing the chart.
+    let frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(async () => {
+        const chartModule = await import('chart.js').catch(() => undefined);
+        if (cancelled) return;
+        if (!chartModule) {
+          chartUnavailable = true;
+          return;
+        }
+        const { Chart, BarController, BarElement, CategoryScale, LinearScale, Tooltip } = chartModule;
+        Chart.register(BarController, BarElement, CategoryScale, LinearScale, Tooltip);
+        comparisonChart = new Chart(canvas, {
+          type: 'bar',
+          data: { labels: [], datasets: [] },
+          options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            plugins: {
+              legend: { display: false },
+              tooltip: {
+                backgroundColor: 'rgba(17, 24, 39, 0.95)',
+                titleColor: '#f1f5f9',
+                bodyColor: '#94a3b8',
+                borderColor: 'rgba(255, 255, 255, 0.1)',
+                borderWidth: 1,
+                padding: 12,
+                titleFont: { family: 'Inter', weight: 'bold' as const },
+                bodyFont: { family: 'Inter' },
+                callbacks: {
+                  label: (ctx: any) => `${ctx.dataset.label}: £${ctx.raw.toFixed(2)}`,
+                },
+              },
+            },
+            scales: {
+              x: {
+                ticks: { color: '#94a3b8', font: { family: 'Inter', size: 12 } },
+                grid: { color: 'rgba(255, 255, 255, 0.04)' },
+              },
+              y: {
+                ticks: {
+                  color: '#94a3b8',
+                  font: { family: 'Inter', size: 11 },
+                  callback: (val: any) => `£${val}`,
+                },
+                grid: { color: 'rgba(255, 255, 255, 0.04)' },
               },
             },
           },
-          scales: {
-            x: {
-              ticks: { color: '#94a3b8', font: { family: 'Inter', size: 12 } },
-              grid: { color: 'rgba(255, 255, 255, 0.04)' },
-            },
-            y: {
-              ticks: {
-                color: '#94a3b8',
-                font: { family: 'Inter', size: 11 },
-                callback: (val: any) => `£${val}`,
-              },
-              grid: { color: 'rgba(255, 255, 255, 0.04)' },
-            },
-          },
-        },
+        });
       });
-      return () => chart.destroy();
-    }
+    });
+
+    return () => {
+      cancelled = true;
+      cancelAnimationFrame(frame);
+      comparisonChart?.destroy();
+      comparisonChart = undefined;
+    };
+  });
+
+  $effect(() => {
+    const chart = comparisonChart;
+    const data = chartData;
+    if (!chart || !data) return;
+    chart.data = data;
+    chart.update('none');
   });
 
   // Product matrix data
@@ -348,11 +378,9 @@
     <div class="settings-row flex flex-col md:flex-row items-start md:items-center gap-6 flex-wrap">
       <div class="setting-inline">
         <label class="setting-label-inline" for="compare-fare-type">Your eligible discount</label>
-        <select class="input-field compact-select w-full md:w-[240px]" id="compare-fare-type" bind:value={$selectedFareType}>
-          {#each fareTypeOptions as opt}
-            <option value={opt.value}>{opt.label}</option>
-          {/each}
-        </select>
+        <SelectField class="compact-select w-full md:w-[240px]" id="compare-fare-type" bind:value={$selectedFareType}
+          options={fareTypeOptions}
+        />
       </div>
 
       {#if hasCardCosts}
@@ -490,7 +518,21 @@
   <!-- Chart -->
   {#if chartData?.datasets.length}
     <div class="glass-card chart-container" role="img" aria-label={`Product costs ${getSpanLabel()} by zone. Values are listed in the table below.`}>
-      <canvas bind:this={chartCanvas} aria-hidden="true"></canvas>
+      <canvas bind:this={chartCanvas} class:chart-pending={!comparisonChart} aria-hidden="true"></canvas>
+      {#if !comparisonChart}
+        <div class="chart-loading" aria-hidden="true">
+          {#if chartUnavailable}
+            <p>Chart unavailable. See the costs below.</p>
+          {:else}
+            <p>Loading chart…</p>
+            <div class="chart-placeholder">
+              {#each [55, 76, 62, 86, 74, 92] as height}
+                <span style:height={`${height}%`}></span>
+              {/each}
+            </div>
+          {/if}
+        </div>
+      {/if}
     </div>
   {:else}
     <p class="chart-empty" role="status">Select a product above to show its costs in the chart.</p>
@@ -701,10 +743,34 @@
 </div>
 
 <style>
+  .chart-container { position: relative; }
+  .chart-pending { visibility: hidden; }
+  .chart-loading {
+    position: absolute;
+    inset: 1.25rem;
+    color: var(--color-text-secondary);
+    animation: reveal-chart-loading 0s 160ms both;
+  }
+  @keyframes reveal-chart-loading { from { visibility: hidden; } to { visibility: visible; } }
+  .chart-placeholder {
+    display: flex;
+    align-items: end;
+    gap: clamp(0.5rem, 3vw, 2rem);
+    height: 75%;
+    padding-inline: 0.75rem;
+    border-bottom: 1px solid var(--color-border);
+  }
+  .chart-placeholder span {
+    flex: 1;
+    background: var(--color-bg-glass-hover);
+    border-radius: 4px 4px 0 0;
+  }
+
+
   .comparison-table { padding: 0; overflow-x: auto; margin-top: 1.5rem; }
   @media (max-width: 767px) {
     .setting-inline { width: 100%; min-width: 0; flex-direction: column; align-items: stretch; }
-    .setting-inline .compact-select { width: 100%; min-width: 0; }
+    .setting-inline :global(.compact-select) { width: 100%; min-width: 0; }
   }
   .compare-page { max-width: 1100px; margin: 0 auto; }
 
@@ -747,7 +813,7 @@
     white-space: nowrap;
   }
 
-  .compact-select {
+  :global(.compact-select) {
     min-width: 240px;
     padding: 0.5rem 0.75rem !important;
     font-size: 0.85rem !important;

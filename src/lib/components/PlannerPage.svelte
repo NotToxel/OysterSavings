@@ -1,4 +1,6 @@
 <script lang="ts">
+  import SelectField from '$lib/components/SelectField.svelte';
+  import DateField from '$lib/components/DateField.svelte';
   import { tick, untrack } from 'svelte';
   import ForecastSummary from './ForecastSummary.svelte';
   import FareStationCorrection from './FareStationCorrection.svelte';
@@ -98,6 +100,7 @@
   let showActiveRoutines = $state(true);
   let showOneOffJourneys = $state(true);
   let showStudentComparisonTable = $state(false);
+  let showAllComparisonOptions = $state(false);
   let showWeeklyCapColumn = $state(true);
   let activeMobileTab = $state("calendar");
 
@@ -198,8 +201,12 @@
     y: number;
     placement: 'above' | 'below';
     day: ForecastDay;
+    view: "cap" | "journeys";
     pinned?: boolean;
   } | null>(null);
+
+  let dailyDetailsTrigger: HTMLElement | undefined;
+  let dailyDetailsClose = $state<HTMLButtonElement>();
 
   let isDesktop = $state(true);
 
@@ -409,8 +416,8 @@
     }
   }
 
-  function showDailyCapTooltip(target: HTMLElement, day: ForecastDay | undefined, isHover: boolean) {
-    if (!day) return;
+  function showDailyCapTooltip(target: HTMLElement, day: ForecastDay | undefined, isHover: boolean, view: "cap" | "journeys" = "cap") {
+    if (!day || (isHover && dailyCapTooltipData?.pinned)) return;
 
     if (isHover && !window.matchMedia('(hover: hover)').matches) {
       return;
@@ -424,6 +431,7 @@
       y: placement === 'above' ? rect.top : rect.bottom,
       placement,
       day,
+      view,
       pinned: !isHover,
     };
   }
@@ -436,17 +444,32 @@
       if (!force && dailyCapTooltipData.pinned && event?.type === 'mouseleave') {
         return;
       }
+      const restoreFocus = dailyCapTooltipData.pinned && dailyCapTooltipData.view === "journeys";
       dailyCapTooltipData.visible = false;
       dailyCapTooltipData.pinned = false;
+      if (restoreFocus) dailyDetailsTrigger?.focus();
     }
   }
 
-  function handleDailyCapClick(target: HTMLElement, day: ForecastDay | undefined) {
+  async function handleDailyCapClick(target: HTMLElement, day: ForecastDay | undefined, view: "cap" | "journeys" = "cap") {
     if (dailyCapTooltipData?.visible && dailyCapTooltipData.pinned) {
       hideDailyCapTooltip(undefined, true);
     } else {
-      showDailyCapTooltip(target, day, false);
+      handleGlobalBackdropPointerDown();
+      showDailyCapTooltip(target, day, false, view);
+      if (view === "journeys") {
+        dailyDetailsTrigger = target;
+        await tick();
+        dailyDetailsClose?.focus();
+      }
     }
+  }
+
+  let rulesById = $derived(new Map($recurrenceRules.map(rule => [rule.id, rule])));
+
+  function editJourneyFromSummary(rule: RecurrenceRule) {
+    hideDailyCapTooltip(undefined, true);
+    editRule(rule);
   }
 
   function getPlannedJourneyFare(journey: PlannedJourney): number {
@@ -2756,24 +2779,6 @@
     regenerate();
   }
 
-  function handleBlur(e: FocusEvent) {
-    const target = e.target as HTMLInputElement;
-    if (!target.value) {
-      if (target.id.endsWith("plan-start")) {
-        target.value = planStart;
-      } else if (target.id.endsWith("plan-end")) {
-        target.value = planEnd;
-      }
-    }
-    clampDates();
-  }
-
-  function handleKeyDown(e: KeyboardEvent) {
-    if (e.key === "Enter") {
-      (e.target as HTMLInputElement).blur();
-    }
-  }
-
   function clampModalDates() {
     if (newRuleDate && newRuleDate < minDateStr) {
       newRuleDate = minDateStr;
@@ -2792,22 +2797,7 @@
     }
   }
 
-  function handleModalBlur(e: FocusEvent) {
-    const target = e.target as HTMLInputElement;
-    if (!target.value) {
-      if (target.id === "modal-start-date" || target.id === "modal-journey-date") {
-        newRuleDate = planStart;
-        target.value = planStart;
-      } else if (target.id === "modal-end-date") {
-        newRuleEndDate = planEnd;
-        target.value = planEnd;
-      }
-    }
-    clampModalDates();
-  }
-
-  function handleStartChange(e: Event) {
-    const val = (e.target as HTMLInputElement).value;
+  function handleStartChange(val: string) {
     if (val) {
       plannerRecalculating = true;
       setTimeout(() => {
@@ -2820,8 +2810,7 @@
     }
   }
 
-  function handleEndChange(e: Event) {
-    const val = (e.target as HTMLInputElement).value;
+  function handleEndChange(val: string) {
     if (val) {
       plannerRecalculating = true;
       setTimeout(() => {
@@ -2834,8 +2823,7 @@
     }
   }
 
-  function handleFareTypeChange(e: Event) {
-    const val = (e.currentTarget as HTMLSelectElement).value as FareType;
+  function handleFareTypeChange(val: FareType) {
     plannerRecalculating = true;
     setTimeout(() => {
       $selectedFareType = val;
@@ -2967,6 +2955,7 @@
       }, 50);
     }, 50);
   }
+  const zoneOptions = Array.from({ length: 9 }, (_, index) => ({ value: index + 1, label: `Zone ${index + 1}` }));
 </script>
 
 {#snippet savedFareCorrection(rule: RecurrenceRule)}
@@ -2977,21 +2966,23 @@
     {@const hasReturn = rule.returnExactFarePeak !== undefined && rule.returnExactFareOffPeak !== undefined}
     {@const datedLegs = rule.intervalType === 'none' && hasOutbound && (!rule.isReturn || hasReturn)
       ? $plannedJourneys.filter(journey => journey.ruleId === rule.id || journey.ruleId === `${rule.id}-return`) : []}
-    <FareStationCorrection {original} {corrected} reason={rule.fareCorrectionReason} />
-    {#if datedLegs.length}
-      <p class="saved-corrected-fare">TfL fare · £{datedLegs.reduce((total, leg) => total + getPlannedJourneyFare(leg), 0).toFixed(2)} before caps</p>
-    {:else}
-      {#if hasOutbound}
-        <p class="saved-corrected-fare">
-          {rule.isReturn ? 'Outbound TfL fare' : 'TfL fare'} · £{rule.exactFarePeak?.toFixed(2)} peak · £{rule.exactFareOffPeak?.toFixed(2)} off-peak
-        </p>
+    <div class="saved-fare-correction">
+      <FareStationCorrection {original} {corrected} reason={rule.fareCorrectionReason} />
+      {#if datedLegs.length}
+        <p class="saved-corrected-fare">TfL fare · £{datedLegs.reduce((total, leg) => total + getPlannedJourneyFare(leg), 0).toFixed(2)} before caps</p>
+      {:else}
+        {#if hasOutbound}
+          <p class="saved-corrected-fare">
+            {rule.isReturn ? 'Outbound TfL fare' : 'TfL fare'} · £{rule.exactFarePeak?.toFixed(2)} peak · £{rule.exactFareOffPeak?.toFixed(2)} off-peak
+          </p>
+        {/if}
+        {#if rule.isReturn && hasReturn}
+          <p class="saved-corrected-fare">
+            Return TfL fare · £{rule.returnExactFarePeak?.toFixed(2)} peak · £{rule.returnExactFareOffPeak?.toFixed(2)} off-peak
+          </p>
+        {/if}
       {/if}
-      {#if rule.isReturn && hasReturn}
-        <p class="saved-corrected-fare">
-          Return TfL fare · £{rule.returnExactFarePeak?.toFixed(2)} peak · £{rule.returnExactFareOffPeak?.toFixed(2)} off-peak
-        </p>
-      {/if}
-    {/if}
+    </div>
   {/if}
 {/snippet}
 
@@ -3025,16 +3016,12 @@
     {#if $cards.length > 1}
       <div class="planner-card-selector" style="display: flex; align-items: center; gap: 0.5rem;">
         <label for="planner-card-select" style="font-size: 0.85rem; font-weight: 500; color: var(--color-text-secondary);">Select Card:</label>
-        <select
+        <SelectField
           id="planner-card-select"
-          class="input-field"
           style="padding: 0.4rem 0.75rem; font-size: 0.85rem; border-radius: 8px; background: rgba(255, 255, 255, 0.03); border: 1px solid var(--color-border); color: var(--color-text-primary); cursor: pointer;"
           bind:value={plannerCardId}
-        >
-          {#each $cards as card}
-            <option value={card.id}>{card.name}</option>
-          {/each}
-        </select>
+          options={$cards.map(card => ({ value: card.id, label: card.name }))}
+        />
       </div>
     {/if}
   </div>
@@ -3055,14 +3042,11 @@
   {#snippet planningPeriodFields(prefix: string)}
         <div class="date-inputs">
           <label class="setting-label" for={`${prefix}plan-start`}>Start</label>
-          <input
-            type="date"
-            class="input-field"
+          <DateField
             id={`${prefix}plan-start`}
+            label="Start"
             value={planStart}
             onchange={handleStartChange}
-            onblur={handleBlur}
-            onkeydown={handleKeyDown}
             min={minDateStr}
             max={maxDateStr}
           />
@@ -3071,14 +3055,11 @@
             for={`${prefix}plan-end`}
             style="margin-top: 0.5rem;">End</label
           >
-          <input
-            type="date"
-            class="input-field"
+          <DateField
             id={`${prefix}plan-end`}
+            label="End"
             value={planEnd}
             onchange={handleEndChange}
-            onblur={handleBlur}
-            onkeydown={handleKeyDown}
             min={minDateStr}
             max={maxDateStr}
           />
@@ -3302,9 +3283,9 @@
                   </div>
                   <div class="rule-actions">
                     <button
-                      class="rule-edit"
+                      class="rule-edit tooltip"
                       onclick={() => editRule(rule)}
-                      title="Edit Routine"
+                      aria-label="Edit Routine" data-tooltip="Edit Routine"
                     >
                       <svg viewBox="0 0 24 24" width="15" height="15" stroke="currentColor" stroke-width="2.5" fill="none" stroke-linecap="round" stroke-linejoin="round">
                         <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path>
@@ -3312,9 +3293,9 @@
                       </svg>
                     </button>
                     <button
-                      class="rule-remove"
+                      class="rule-remove tooltip"
                       onclick={() => removeRule(rule.id)}
-                      title="Delete Routine"
+                      aria-label="Delete Routine" data-tooltip="Delete Routine"
                     >
                       <svg viewBox="0 0 24 24" width="15" height="15" stroke="currentColor" stroke-width="2.5" fill="none" stroke-linecap="round" stroke-linejoin="round">
                         <polyline points="3 6 5 6 21 6"></polyline>
@@ -3498,9 +3479,9 @@
                 </div>
                 <div class="rule-actions">
                   <button
-                    class="rule-edit"
+                    class="rule-edit tooltip"
                     onclick={() => editRule(rule)}
-                    title="Edit Journey"
+                    aria-label="Edit Journey" data-tooltip="Edit Journey"
                   >
                     <svg viewBox="0 0 24 24" width="15" height="15" stroke="currentColor" stroke-width="2.5" fill="none" stroke-linecap="round" stroke-linejoin="round">
                       <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path>
@@ -3508,9 +3489,9 @@
                     </svg>
                   </button>
                   <button
-                    class="rule-remove"
+                    class="rule-remove tooltip"
                     onclick={() => removeRule(rule.id)}
-                    title="Delete Journey"
+                    aria-label="Delete Journey" data-tooltip="Delete Journey"
                   >
                     <svg viewBox="0 0 24 24" width="15" height="15" stroke="currentColor" stroke-width="2.5" fill="none" stroke-linecap="round" stroke-linejoin="round">
                       <polyline points="3 6 5 6 21 6"></polyline>
@@ -3629,24 +3610,31 @@
                 type="button"
                 class="btn-primary"
                 style="display: flex; align-items: center; gap: 0.5rem; background: var(--color-oyster-blue); border-color: var(--color-oyster-blue); font-size: 0.8rem; padding: 0.5rem 1rem;"
-                onclick={() =>
-                  (showStudentComparisonTable = !showStudentComparisonTable)}
+                aria-expanded={showStudentComparisonTable}
+                onclick={() => {
+                  showStudentComparisonTable = !showStudentComparisonTable;
+                  showAllComparisonOptions = false;
+                }}
               >
                 <span
                   >{showStudentComparisonTable
-                    ? "🙈 Hide Comparison Details"
-                    : "📊 Compare Options"}</span
+                    ? "Hide comparison"
+                    : "Compare options"}</span
                 >
               </button>
             </div>
 
             {#if showStudentComparisonTable}
+              {@const showRateDetails = showAllComparisonOptions || studentComparison.options.length === 1}
+              {@const visibleOptions = showAllComparisonOptions ? studentComparison.options : studentComparison.options.slice(0, 1)}
               <div class="comparison-table-wrapper" style="margin-top: 1rem;">
                 <table class="comparison-table">
                   <thead>
                     <tr>
                       <th>Product Option</th>
-                      <th class="text-right">Monthly Rate</th>
+                      {#if showRateDetails}
+                        <th class="text-right">Pass price</th>
+                      {/if}
                       <th class="text-right font-semibold">Cost for Period</th>
                       <th>Comparison vs PAYG</th>
                     </tr>
@@ -3668,23 +3656,19 @@
                           <span class="best-value-badge">Best Value</span>
                         {/if}
                       </td>
-                      <td class="text-right font-mono">
-                        {#if studentComparison.paygOption.monthlyRate === null || studentComparison.paygOption.monthlyRate === undefined}
-                          —
-                        {:else}
-                          £{studentComparison.paygOption.monthlyRate.toFixed(2)}/mo
-                        {/if}
-                      </td>
+                      {#if showRateDetails}
+                        <td class="text-right">—</td>
+                      {/if}
                       <td class="text-right font-mono font-semibold"
                         >£{studentComparison.paygOption.periodCost.toFixed(
                           2,
                         )}</td
                       >
-                      <td class="text-muted">— (Baseline)</td>
+                      <td class="text-muted">—</td>
                     </tr>
 
                     <!-- Sorted options -->
-                    {#each studentComparison.options as opt}
+                    {#each visibleOptions as opt (opt.id)}
                       <tr class:cheapest-highlight={opt.isCheapest}>
                         <td class="font-medium">
                           <span
@@ -3714,34 +3698,39 @@
                           {#if opt.isCheapest}
                             <span class="best-value-badge">Best Value</span>
                           {/if}
-                        </td>
-                        <td class="text-right font-mono">
-                          {#if opt.monthlyRate === null || opt.monthlyRate === undefined}
-                            —
-                          {:else if opt.isAnnual}
-                            £{opt.monthlyRate.toFixed(2)}/mo
-                            <span
-                              class="annual-upfront"
-                              style="display: block; font-size: 0.7rem; color: var(--color-text-muted);"
-                            >
-                              (£{opt.annualTotalRate} upfront)
-                            </span>
-                          {:else if opt.isWeeklyRate}
-                            £{opt.monthlyRate.toFixed(2)}/wk
-                            {#if opt.strikeThroughRate}
-                              <span class="strike-through"
-                                >£{opt.strikeThroughRate.toFixed(2)}/wk</span
-                              >
-                            {/if}
-                          {:else}
-                            £{opt.monthlyRate.toFixed(2)}/mo
-                            {#if opt.strikeThroughRate}
-                              <span class="strike-through"
-                                >£{opt.strikeThroughRate.toFixed(2)}/mo</span
-                              >
-                            {/if}
+                          {#if opt.isAnnual && !showRateDetails}
+                            <span class="comparison-upfront">£{opt.annualTotalRate} upfront</span>
                           {/if}
                         </td>
+                        {#if showRateDetails}
+                          <td class="text-right font-mono">
+                            {#if opt.monthlyRate === null || opt.monthlyRate === undefined}
+                              —
+                            {:else if opt.isAnnual}
+                              £{opt.monthlyRate.toFixed(2)}/mo
+                              <span
+                                class="annual-upfront"
+                                style="display: block; font-size: 0.7rem; color: var(--color-text-muted);"
+                              >
+                                (£{opt.annualTotalRate} upfront)
+                              </span>
+                            {:else if opt.isWeeklyRate}
+                              £{opt.monthlyRate.toFixed(2)}/wk
+                              {#if opt.strikeThroughRate}
+                                <span class="strike-through"
+                                  >£{opt.strikeThroughRate.toFixed(2)}/wk</span
+                                >
+                              {/if}
+                            {:else}
+                              £{opt.monthlyRate.toFixed(2)}/mo
+                              {#if opt.strikeThroughRate}
+                                <span class="strike-through"
+                                  >£{opt.strikeThroughRate.toFixed(2)}/mo</span
+                                >
+                              {/if}
+                            {/if}
+                          </td>
+                        {/if}
                         <td class="text-right font-mono font-semibold"
                           >£{opt.periodCost.toFixed(2)}</td
                         >
@@ -3750,10 +3739,12 @@
                             <span class="save-tag"
                               >Saves £{opt.saving.toFixed(2)}</span
                             >
-                          {:else}
+                          {:else if opt.saving < 0}
                             <span class="extra-tag"
                               >+£{Math.abs(opt.saving).toFixed(2)}</span
                             >
+                          {:else}
+                            <span class="text-muted">Same cost</span>
                           {/if}
                         </td>
                       </tr>
@@ -3761,8 +3752,16 @@
                   </tbody>
                 </table>
               </div>
-
-
+              {#if studentComparison.options.length > 1}
+                <button
+                  type="button"
+                  class="btn-secondary comparison-options-toggle"
+                  aria-expanded={showAllComparisonOptions}
+                  onclick={() => (showAllComparisonOptions = !showAllComparisonOptions)}
+                >
+                  {showAllComparisonOptions ? "Show fewer options" : `Show all ${studentComparison.options.length + 1} options`}
+                </button>
+              {/if}
             {/if}
           </div>
         {/if}
@@ -3833,10 +3832,6 @@
                 role="button"
                 tabindex="0"
                 aria-label={`${day.date.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' })}${dayJourneys.length > 0 ? `, ${dayJourneys.length} planned ${dayJourneys.length === 1 ? 'journey' : 'journeys'}, £${forecast?.cappedFareFareType.toFixed(2) ?? '0.00'} after caps` : ', no planned journeys'}. Press Enter to add a journey.`}
-                onmouseenter={(e) => showDailyCapTooltip(e.currentTarget, forecast, true)}
-                onmouseleave={(e) => hideDailyCapTooltip(e)}
-                onfocus={(e) => showDailyCapTooltip(e.currentTarget, forecast, true)}
-                onblur={(e) => hideDailyCapTooltip(e)}
                 onclick={() => quickAddOnDate(day.date)}
                 onkeydown={(e) => {
                   if (e.key === "Enter" && e.target === e.currentTarget) quickAddOnDate(day.date);
@@ -3855,13 +3850,20 @@
                   >
                     ✕
                   </button>
-                  <div class="day-journey-count max-xl:text-[0.6rem]">
-                    <span class="max-[440px]:hidden">{dayJourneys.length} trip{dayJourneys.length > 1 ? "s" : ""}</span>
-                    <span class="hidden max-[440px]:inline">{dayJourneys.length}x</span>
-                  </div>
                   {#if forecast}
+                    <button type="button" class="day-journey-count max-xl:text-[0.6rem]"
+                      aria-label={`Show journey summary for ${day.date.toLocaleDateString('en-GB', { day: 'numeric', month: 'long' })}`}
+                      aria-haspopup="dialog"
+                      onclick={(e) => { e.stopPropagation(); handleDailyCapClick(e.currentTarget, forecast, "journeys"); }}
+                    >
+                      <span class="max-[440px]:hidden">{dayJourneys.length} trip{dayJourneys.length > 1 ? "s" : ""}</span>
+                      <span class="hidden max-[440px]:inline">{dayJourneys.length}x</span>
+                    </button>
                     <button type="button" class="day-spend-details"
-                      aria-label={`Show cap and journey details for ${day.date.toLocaleDateString('en-GB', { day: 'numeric', month: 'long' })}, £${forecast.cappedFareFareType.toFixed(2)}`}
+                      aria-label={`Show daily cap details for ${day.date.toLocaleDateString('en-GB', { day: 'numeric', month: 'long' })}, £${forecast.cappedFareFareType.toFixed(2)}`}
+                      aria-haspopup="dialog"
+                      onmouseenter={(e) => showDailyCapTooltip(e.currentTarget, forecast, true)}
+                      onmouseleave={(e) => hideDailyCapTooltip(e)}
                       onclick={(e) => { e.stopPropagation(); handleDailyCapClick(e.currentTarget, forecast); }}
                     >
                       <span class="day-spend-value">£{forecast.cappedFareFareType.toFixed(2)}</span>
@@ -3972,12 +3974,14 @@
                 </button>
               </div>
             {:else}
-              <select class="input-field" id="def-mode" bind:value={defMode} style="margin-bottom: 0.5rem;">
-                <option value="underground">Tube</option>
-                <option value="national_rail">National Rail</option>
-                <option value="nr_tube">NR + Tube / Mixed</option>
-                <option value="bus">Bus / Tram</option>
-              </select>
+              <SelectField id="def-mode" bind:value={defMode} style="margin-bottom: 0.5rem;"
+                options={[
+                  { value: "underground", label: "Tube" },
+                  { value: "national_rail", label: "National Rail" },
+                  { value: "nr_tube", label: "NR + Tube / Mixed" },
+                  { value: "bus", label: "Bus / Tram" },
+                ]}
+              />
             {/if}
 
             <label
@@ -3985,15 +3989,11 @@
               for="def-time-period"
               style="margin-top: 0.25rem;">Default Time</label
             >
-            <select
-              class="input-field"
+            <SelectField
               id="def-time-period"
               bind:value={defTimePeriod}
-            >
-              {#each TIME_PERIODS as t}
-                <option value={t.value}>{t.label}</option>
-              {/each}
-            </select>
+              options={TIME_PERIODS}
+            />
 
             {#if !$globalAdvancedMode}
               <div style="display: flex; gap: 0.5rem; margin-top: 0.5rem;">
@@ -4001,29 +4001,21 @@
                   <label class="setting-label" for="def-origin-zone"
                     >Origin Zone</label
                   >
-                  <select
-                    class="input-field"
+                  <SelectField
                     id="def-origin-zone"
                     bind:value={defOriginZone}
-                  >
-                    {#each [1, 2, 3, 4, 5, 6, 7, 8, 9] as z}
-                      <option value={z}>Zone {z}</option>
-                    {/each}
-                  </select>
+                    options={zoneOptions}
+                  />
                 </div>
                 <div style="flex: 1;">
                   <label class="setting-label" for="def-dest-zone"
                     >Dest. Zone</label
                   >
-                  <select
-                    class="input-field"
+                  <SelectField
                     id="def-dest-zone"
                     bind:value={defDestZone}
-                  >
-                    {#each [1, 2, 3, 4, 5, 6, 7, 8, 9] as z}
-                      <option value={z}>Zone {z}</option>
-                    {/each}
-                  </select>
+                    options={zoneOptions}
+                  />
                 </div>
               </div>
             {/if}
@@ -4191,20 +4183,20 @@
           <label class="setting-label" for="sel-fare-type"
             >Fare Type Applied to Planner</label
           >
-          <select
-            class="input-field"
+          <SelectField
             id="sel-fare-type"
             value={$selectedFareType}
             onchange={handleFareTypeChange}
-          >
-            <option value="none">Adult / Contactless</option>
-            <option value="student">Apprentice / 18+ Student Oyster</option>
-            <option value="zip_11_15">11-15 Zip Oyster Card</option>
-            <option value="zip_16_17">16+ Zip Oyster Card</option>
-            <option value="jobcentre">Jobcentre Plus Travel Discount</option>
-            <option value="disabled">Disabled Persons Railcard</option>
-            <option value="railcard">National Railcard / Gold Card</option>
-          </select>
+            options={[
+              { value: "none", label: "Adult / Contactless" },
+              { value: "student", label: "Apprentice / 18+ Student Oyster" },
+              { value: "zip_11_15", label: "11-15 Zip Oyster Card" },
+              { value: "zip_16_17", label: "16+ Zip Oyster Card" },
+              { value: "jobcentre", label: "Jobcentre Plus Travel Discount" },
+              { value: "disabled", label: "Disabled Persons Railcard" },
+              { value: "railcard", label: "National Railcard / Gold Card" },
+            ]}
+          />
         </div>
       </div>
 
@@ -4285,12 +4277,10 @@
               <label class="setting-label" for="modal-journey-type"
                 >Journey Type</label
               >
-              <select
-                class="input-field"
+              <SelectField
                 id="modal-journey-type"
                 value={newIntervalType === "none" ? "none" : "recurring"}
-                onchange={(e) => {
-                  const val = e.currentTarget.value;
+                onchange={(val) => {
                   if (val === "none") {
                     newIntervalType = "none";
                     newRuleEndDate = newRuleDate;
@@ -4301,10 +4291,11 @@
                     syncWithPlanEnd = true;
                   }
                 }}
-              >
-                <option value="recurring">🔄 Recurring Routine</option>
-                <option value="none">📌 One-off Journey</option>
-              </select>
+                options={[
+                  { value: "recurring", label: "Recurring Routine" },
+                  { value: "none", label: "One-off Journey" },
+                ]}
+              />
             </div>
           </div>
 
@@ -4328,20 +4319,17 @@
                 <label class="setting-label" for="modal-journey-date"
                   >Journey Date</label
                 >
-                <input
-                  type="date"
-                  class="input-field"
+                <DateField
                   id="modal-journey-date"
-                  bind:value={newRuleDate}
-                  onblur={handleModalBlur}
+                  label="Journey Date"
+                  value={newRuleDate}
+                  onchange={(date) => { newRuleDate = date; clampModalDates(); }}
                   min={minDateStr}
                   max={maxDateStr}
                 />
               </div>
             {/if}
           </div>
-
-
           {#if advancedMode}
             <!-- Segmented Control binary toggle for Advanced Mode -->
             <div class="form-group" style="margin-bottom: 1rem;">
@@ -4375,15 +4363,11 @@
                   <label class="setting-label" for="modal-time-period"
                     >Time Period</label
                   >
-                  <select
-                    class="input-field"
+                  <SelectField
                     id="modal-time-period"
                     bind:value={newTimePeriod}
-                  >
-                    {#each TIME_PERIODS as t}
-                      <option value={t.value}>{t.label}</option>
-                    {/each}
-                  </select>
+                    options={TIME_PERIODS}
+                  />
                 </div>
               </div>
               {#if newTimePeriod === '06:30-09:30' && selectedOriginStation}
@@ -4392,7 +4376,8 @@
                   {@const excHH = String(Math.floor(excCutoff / 60)).padStart(2, '0')}
                   {@const excMM = String(excCutoff % 60).padStart(2, '0')}
                   <label class="checkbox-field offpeak-cap-exception-cb" for="modal-offpeak-cap-override" style="margin-top: -0.4rem; margin-bottom: 0.5rem; padding: 0.55rem 0.75rem; border-radius: 8px; border: 1px solid rgba(16,185,129,0.25); background: rgba(16,185,129,0.06); cursor: pointer; display: flex; align-items: flex-start; gap: 0.6rem;">
-                    <input type="checkbox" id="modal-offpeak-cap-override" bind:checked={useOffpeakCapOverride} style="margin-top: 0.1rem; flex-shrink: 0;" />
+                    <input type="checkbox" id="modal-offpeak-cap-override" bind:checked={useOffpeakCapOverride} />
+                    <span class="checkmark"></span>
                     <span>
                       <span style="font-size: 0.8rem; font-weight: 600; color: #34d399; display: block; margin-bottom: 0.1rem;">Off-peak daily cap after {excHH}:{excMM}</span>
                       <span style="font-size: 0.72rem; color: var(--color-text-secondary); line-height: 1.4;">Peak fare still applies — journeys from <strong style="color: #fff;">{selectedOriginStation.info.name}</strong> tapping in at or after {excHH}:{excMM} count towards the <strong style="color: #34d399;">off-peak daily cap</strong> instead of the peak cap.</span>
@@ -4408,31 +4393,27 @@
                 <label class="setting-label" for="modal-transport-mode"
                   >Transport Mode</label
                 >
-                <select
-                  class="input-field"
+                <SelectField
                   id="modal-transport-mode"
                   bind:value={newMode}
-                >
-                  <option value="underground">Tube</option>
-                  <option value="national_rail">National Rail</option>
-                  <option value="nr_tube">National Rail & Tube</option>
-                  <option value="bus">Bus / Tram</option>
-                </select>
+                  options={[
+                    { value: "underground", label: "Tube" },
+                    { value: "national_rail", label: "National Rail" },
+                    { value: "nr_tube", label: "National Rail & Tube" },
+                    { value: "bus", label: "Bus / Tram" },
+                  ]}
+                />
               </div>
               {#if newMode !== "bus"}
                 <div class="form-group">
                   <label class="setting-label" for="modal-time-period"
                     >Time Period</label
                   >
-                  <select
-                    class="input-field"
+                  <SelectField
                     id="modal-time-period"
                     bind:value={newTimePeriod}
-                  >
-                    {#each TIME_PERIODS as t}
-                      <option value={t.value}>{t.label}</option>
-                    {/each}
-                  </select>
+                    options={TIME_PERIODS}
+                  />
                 </div>
               {/if}
             </div>
@@ -4472,16 +4453,12 @@
                 <label class="setting-label" for="modal-return-time-period"
                   >Return Time</label
                 >
-                <select
-                  class="input-field"
+                <SelectField
                   id="modal-return-time-period"
                   bind:value={newReturnTimePeriod}
                   disabled={!newIsReturn}
-                >
-                  {#each returnTimePeriodOptions as t}
-                    <option value={t.value}>{t.label}</option>
-                  {/each}
-                </select>
+                  options={returnTimePeriodOptions}
+                />
               </div>
             {/if}
           </div>
@@ -4575,9 +4552,9 @@
               <div class="swap-stations-container">
                 <button
                   type="button"
-                  class="swap-stations-btn"
+                  class="swap-stations-btn tooltip"
                   onclick={swapStations}
-                  title="Swap Origin & Destination Stations"
+                  data-tooltip="Swap Origin & Destination Stations"
                   aria-label="Swap Origin & Destination Stations"
                 >
                   <svg viewBox="0 0 24 24" width="13" height="13" stroke="currentColor" stroke-width="2.5" fill="none" stroke-linecap="round" stroke-linejoin="round">
@@ -4696,38 +4673,30 @@
                   <label class="setting-label" for="modal-origin-zone"
                     >Origin Zone</label
                   >
-                  <select
-                    class="input-field"
+                  <SelectField
                     id="modal-origin-zone"
                     bind:value={newOriginZone}
-                  >
-                    {#each [1, 2, 3, 4, 5, 6, 7, 8, 9] as z}
-                      <option value={z}>Zone {z}</option>
-                    {/each}
-                  </select>
+                    options={zoneOptions}
+                  />
                 </div>
                 <div class="form-group">
                   <label class="setting-label" for="modal-dest-zone"
                     >Destination Zone</label
                   >
-                  <select
-                    class="input-field"
+                  <SelectField
                     id="modal-dest-zone"
                     bind:value={newDestZone}
-                  >
-                    {#each [1, 2, 3, 4, 5, 6, 7, 8, 9] as z}
-                      <option value={z}>Zone {z}</option>
-                    {/each}
-                  </select>
+                    options={zoneOptions}
+                  />
                 </div>
               </div>
 
               <div class="swap-stations-container" style="margin-top: 0.5rem; margin-bottom: 0.5rem;">
                 <button
                   type="button"
-                  class="swap-stations-btn"
+                  class="swap-stations-btn tooltip"
                   onclick={swapStations}
-                  title="Swap Origin & Destination Zones"
+                  data-tooltip="Swap Origin & Destination Zones"
                   aria-label="Swap Origin & Destination Zones"
                 >
                   <svg viewBox="0 0 24 24" width="13" height="13" stroke="currentColor" stroke-width="2.5" fill="none" stroke-linecap="round" stroke-linejoin="round">
@@ -4783,12 +4752,11 @@
                     <span style="opacity: 0.7;">📅</span> {planStart ? new Date(planStart).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : '—'} (Synced)
                   </div>
                 {:else}
-                  <input
-                    type="date"
-                    class="input-field"
+                  <DateField
                     id="modal-start-date"
-                    bind:value={newRuleDate}
-                    onblur={handleModalBlur}
+                    label="Start Date"
+                    value={newRuleDate}
+                    onchange={(date) => { newRuleDate = date; clampModalDates(); }}
                     min={minDateStr}
                     max={maxDateStr}
                   />
@@ -4812,12 +4780,11 @@
                     <span style="opacity: 0.7;">📅</span> {planEnd ? new Date(planEnd).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : '—'} (Synced)
                   </div>
                 {:else}
-                  <input
-                    type="date"
-                    class="input-field"
+                  <DateField
                     id="modal-end-date"
-                    bind:value={newRuleEndDate}
-                    onblur={handleModalBlur}
+                    label="End Date"
+                    value={newRuleEndDate}
+                    onchange={(date) => { newRuleEndDate = date; clampModalDates(); }}
                     min={minDateStr}
                     max={maxDateStr}
                   />
@@ -4843,16 +4810,16 @@
                 <label class="setting-label" for="modal-interval-type"
                   >Interval Type</label
                 >
-                <select
-                  class="input-field"
+                <SelectField
                   id="modal-interval-type"
                   bind:value={newIntervalType}
-                >
-                  <option value="days">Days</option>
-                  <option value="weeks">Weeks</option>
-                  <option value="months">Months</option>
-                  <option value="years">Years</option>
-                </select>
+                  options={[
+                    { value: "days", label: "Days" },
+                    { value: "weeks", label: "Weeks" },
+                    { value: "months", label: "Months" },
+                    { value: "years", label: "Years" },
+                  ]}
+                />
               </div>
             </div>
               </div>
@@ -4983,9 +4950,9 @@
 
                   {#if newIsReturn && returnFareResult?.isFromApi && returnFareResult.options && returnFareResult.options.length > 1}
                     <label class="setting-label" for="return-route-choice">Return route</label>
-                    <select id="return-route-choice" class="input-field" value={selectedReturnFare?.routeDescription} onchange={(e) => returnRouteChoice = e.currentTarget.value}>
-                      {#each returnFareResult.options as option}<option value={option.routeDescription}>{option.routeDescription}</option>{/each}
-                    </select>
+                    <SelectField id="return-route-choice" value={selectedReturnFare?.routeDescription} onchange={(value) => returnRouteChoice = value}
+                      options={returnFareResult.options.map(option => ({ value: option.routeDescription, label: option.routeDescription }))}
+                    />
                   {/if}
                   <div class="fare-leg-breakdown">
                     <p class="preview-date">Single fares for {modalReferenceDate.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'short' })}.</p>
@@ -5128,7 +5095,9 @@
   </div>
 {/if}
 
-<svelte:window onclick={handleWindowClick} />
+<svelte:window onclick={handleWindowClick} onkeydown={(event) => {
+  if (event.key === "Escape" && dailyCapTooltipData?.pinned) hideDailyCapTooltip(undefined, true);
+}} />
 
 {#if oddPeriodTooltipData && oddPeriodTooltipData.visible}
   <div
@@ -5167,6 +5136,7 @@
 
 {#if dailyCapTooltipData && dailyCapTooltipData.visible}
   {@const day = dailyCapTooltipData.day}
+  {@const showJourneys = dailyCapTooltipData.view === "journeys"}
   {@const dailyCap = day.fareTypeDailyCap}
   {@const busCap = day.fareTypeDailyBusCap}
   {@const busSpend = day.cappedBusFareFareType ?? 0}
@@ -5183,16 +5153,18 @@
     class:below={dailyCapTooltipData.placement === 'below'}
     style="position: fixed; left: {dailyCapTooltipData.pinned ? '50%' : dailyCapTooltipData.x + 'px'}; top: {dailyCapTooltipData.pinned ? '50%' : dailyCapTooltipData.y + 'px'}; transform: {dailyCapTooltipData.pinned ? 'translate(-50%, -50%)' : dailyCapTooltipData.placement === 'above' ? 'translate(-50%, -100%) translateY(-10px)' : 'translate(-50%, 0) translateY(10px)'}; max-height: {dailyCapTooltipData.pinned ? 'calc(100vh - 32px)' : dailyCapTooltipData.placement === 'above' ? `min(620px, ${Math.max(120, dailyCapTooltipData.y - 22)}px)` : `min(620px, ${Math.max(120, window.innerHeight - dailyCapTooltipData.y - 22)}px)`}; z-index: 99999;"
     role="dialog"
-    aria-label="Daily cap and journey details"
+    aria-label={showJourneys ? "Journey summary" : "Daily cap details"}
   >
     <div class="hovercard-header">
       <div class="daily-hovercard-heading">
-        <span class="hovercard-title">Daily Cap Details</span>
+        <span class="hovercard-title">{showJourneys ? "Journey summary" : "Daily Cap Details"}</span>
         <span class="daily-hovercard-date">
           {day.date.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' })}
         </span>
       </div>
-      {#if day.isTotalCapHitFareType}
+      {#if showJourneys}
+        <button type="button" class="btn-secondary" bind:this={dailyDetailsClose} onclick={() => hideDailyCapTooltip(undefined, true)}>Close</button>
+      {:else if day.isTotalCapHitFareType}
         <span class="hovercard-status-badge capped">Combined cap hit</span>
       {:else if day.isBusCapHitFareType}
         <span class="hovercard-status-badge capped">Bus cap hit</span>
@@ -5203,66 +5175,79 @@
 
     <div class="hovercard-divider"></div>
 
-    <div class="daily-spend-summary">
-      <div>
-        <span class="metric-label">Projected spend</span>
-        <span class="daily-total-spend">£{day.cappedFareFareType.toFixed(2)}</span>
+    {#if !showJourneys}
+      <div class="daily-spend-summary">
+        <div>
+          <span class="metric-label">Projected spend</span>
+          <span class="daily-total-spend">£{day.cappedFareFareType.toFixed(2)}</span>
+        </div>
+        <div class="daily-before-cap">
+          <span class="metric-label">Before caps</span>
+          <span>£{day.totalFareFareType.toFixed(2)}</span>
+        </div>
+        {#if savedByDailyCap > 0 || savedByWeeklyCap > 0}
+          <span class="daily-saving">
+            {#if savedByDailyCap > 0}£{savedByDailyCap.toFixed(2)} saved by daily caps{/if}
+            {#if savedByDailyCap > 0 && savedByWeeklyCap > 0} · {/if}
+            {#if savedByWeeklyCap > 0}£{savedByWeeklyCap.toFixed(2)} saved by weekly caps{/if}
+          </span>
+        {/if}
       </div>
-      <div class="daily-before-cap">
-        <span class="metric-label">Before caps</span>
-        <span>£{day.totalFareFareType.toFixed(2)}</span>
-      </div>
-      {#if savedByDailyCap > 0 || savedByWeeklyCap > 0}
-        <span class="daily-saving">
-          {#if savedByDailyCap > 0}£{savedByDailyCap.toFixed(2)} saved by daily caps{/if}
-          {#if savedByDailyCap > 0 && savedByWeeklyCap > 0} · {/if}
-          {#if savedByWeeklyCap > 0}£{savedByWeeklyCap.toFixed(2)} saved by weekly caps{/if}
-        </span>
-      {/if}
-    </div>
 
-    <div class="daily-cap-breakdown" aria-label="Daily cap breakdown">
-      <div class="daily-cap-row">
-        <div class="daily-cap-row-header">
-          <span><strong>Tube &amp; rail</strong> <span class="cap-context">towards combined cap</span></span>
-          <span>£{railSpend.toFixed(2)} / £{dailyCap.toFixed(2)}</span>
-        </div>
-        <div class="daily-cap-track"><span class="daily-cap-fill rail" style={`width: ${railProgress * 100}%`}></span></div>
-      </div>
-      <div class="daily-cap-row">
-        <div class="daily-cap-row-header">
-          <span><strong>Bus &amp; tram</strong> <span class="cap-context">independent cap</span></span>
-          <span>£{busSpend.toFixed(2)} / £{busCap.toFixed(2)}</span>
-        </div>
-        <div class="daily-cap-track"><span class="daily-cap-fill bus" class:capped={day.isBusCapHitFareType} style={`width: ${busProgress * 100}%`}></span></div>
-      </div>
-      <div class="daily-cap-row combined">
-        <div class="daily-cap-row-header">
-          <span><strong>Combined PAYG</strong> <span class="cap-context">daily cap</span></span>
-          <span>£{day.dailyCapEligibleFareFareType.toFixed(2)} / £{dailyCap.toFixed(2)}</span>
-        </div>
-        <div class="daily-cap-track"><span class="daily-cap-fill combined" class:capped={day.isTotalCapHitFareType} style={`width: ${combinedProgress * 100}%`}></span></div>
-      </div>
-    </div>
-
-    <div class="daily-journeys-section">
-      <div class="daily-journeys-heading">
-        <span class="section-title">Journey summary</span>
-        <span>{day.journeys.length} {day.journeys.length === 1 ? 'journey' : 'journeys'}</span>
-      </div>
-      <div class="daily-journey-list">
-        {#each day.journeys as journey}
-          <div class="daily-journey-item">
-            <div class="daily-journey-main">
-              <span class="daily-journey-route">{getPlannedJourneyRoute(journey)}</span>
-              <span class="daily-journey-meta">{journey.timePeriod} · {getJourneyModeLabel(journey.mode)}</span>
-            </div>
-            <span class="daily-journey-fare">£{getPlannedJourneyFare(journey).toFixed(2)}</span>
+      <div class="daily-cap-breakdown" aria-label="Daily cap breakdown">
+        <div class="daily-cap-row">
+          <div class="daily-cap-row-header">
+            <span><strong>Tube &amp; rail</strong> <span class="cap-context">towards combined cap</span></span>
+            <span>£{railSpend.toFixed(2)} / £{dailyCap.toFixed(2)}</span>
           </div>
-        {/each}
+          <div class="daily-cap-track"><span class="daily-cap-fill rail" style={`width: ${railProgress * 100}%`}></span></div>
+        </div>
+        <div class="daily-cap-row">
+          <div class="daily-cap-row-header">
+            <span><strong>Bus &amp; tram</strong> <span class="cap-context">independent cap</span></span>
+            <span>£{busSpend.toFixed(2)} / £{busCap.toFixed(2)}</span>
+          </div>
+          <div class="daily-cap-track"><span class="daily-cap-fill bus" class:capped={day.isBusCapHitFareType} style={`width: ${busProgress * 100}%`}></span></div>
+        </div>
+        <div class="daily-cap-row combined">
+          <div class="daily-cap-row-header">
+            <span><strong>Combined PAYG</strong> <span class="cap-context">daily cap</span></span>
+            <span>£{day.dailyCapEligibleFareFareType.toFixed(2)} / £{dailyCap.toFixed(2)}</span>
+          </div>
+          <div class="daily-cap-track"><span class="daily-cap-fill combined" class:capped={day.isTotalCapHitFareType} style={`width: ${combinedProgress * 100}%`}></span></div>
+        </div>
       </div>
-      <p class="daily-cap-note">Journey fares are shown before capping. Tube and rail count towards the combined cap; some special rail routes are excluded. Projected spend also reflects any weekly cap.</p>
-    </div>
+
+      <p class="daily-cap-note">Projected spend includes any weekly cap. Some special rail routes are excluded from the combined cap.</p>
+    {:else}
+      <div class="daily-journeys-section">
+        <div class="daily-journeys-heading">
+          <span>{day.journeys.length} {day.journeys.length === 1 ? 'journey' : 'journeys'}</span>
+        </div>
+        <div class="daily-journey-list">
+          {#each day.journeys as journey}
+            {@const rule = rulesById.get(journey.ruleId) ?? rulesById.get(journey.ruleId.replace(/-return$/, ''))}
+            {@const route = getPlannedJourneyRoute(journey)}
+            <div class="daily-journey-item">
+              <div class="daily-journey-main">
+                <span class="daily-journey-route">{route}</span>
+                <span class="daily-journey-meta">{journey.timePeriod} · {getJourneyModeLabel(journey.mode)}</span>
+              </div>
+              <div class="daily-journey-actions">
+                <span class="daily-journey-fare">£{getPlannedJourneyFare(journey).toFixed(2)}</span>
+                {#if rule}
+                  <button type="button" class="btn-secondary"
+                    aria-label={`Edit ${rule.intervalType === "none" ? "journey" : "routine"} for ${route}`}
+                    onclick={() => editJourneyFromSummary(rule)}
+                  >{rule.intervalType === "none" ? "Edit journey" : "Edit routine"}</button>
+                {/if}
+              </div>
+            </div>
+          {/each}
+        </div>
+        <p class="daily-cap-note">Journey fares are shown before capping.</p>
+      </div>
+    {/if}
   </div>
 {/if}
 
@@ -5429,6 +5414,11 @@
   .period-controls .preset-buttons { grid-column: 1 / -1; }
   .advanced-fare-preview-layout { display: flex; flex-direction: column; width: 100%; text-align: left; }
   .modal-station-correction { margin: -0.2rem 0 0.75rem; }
+  .saved-fare-correction {
+    grid-column: 1 / -1;
+    min-width: 0;
+    margin-top: 0.3rem;
+  }
   .saved-corrected-fare {
     margin: 0.1rem 0 0;
     color: var(--color-text-secondary);
@@ -5674,6 +5664,19 @@
     border-bottom: 1px solid rgba(255, 255, 255, 0.05);
   }
 
+  .daily-journey-actions {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 0.25rem;
+    flex-shrink: 0;
+  }
+
+  .daily-journey-actions button {
+    font-size: 0.7rem;
+    padding: 0.25rem 0.45rem;
+  }
+
   .daily-journey-main {
     display: flex;
     flex-direction: column;
@@ -5893,6 +5896,17 @@
     border: 1px solid rgba(255, 255, 255, 0.04);
   }
 
+  .comparison-options-toggle {
+    margin-top: 0.75rem;
+    min-height: 2.75rem;
+  }
+
+  .comparison-upfront {
+    display: block;
+    color: var(--color-text-secondary);
+    font-size: 0.75rem;
+  }
+
   .comparison-table {
     width: 100%;
     border-collapse: collapse;
@@ -5901,7 +5915,7 @@
 
   .comparison-table th,
   .comparison-table td {
-    padding: 0.625rem 0.75rem;
+    padding: 0.625rem clamp(0.375rem, 2vw, 0.75rem);
     text-align: left;
     border-bottom: 1px solid rgba(255, 255, 255, 0.04);
   }
@@ -6273,6 +6287,9 @@
     font-size: 0.65rem;
     color: var(--color-text-secondary);
     font-weight: 500;
+    text-decoration: underline;
+    text-underline-offset: 2px;
+    cursor: pointer;
   }
 
   .mini-cap-bar {
@@ -7153,7 +7170,15 @@
   }
 
   .checkbox-field input {
-    display: none;
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    opacity: 0;
+  }
+
+  .checkbox-field input:focus-visible + .checkmark {
+    outline: 2px solid var(--color-oyster-blue-light);
+    outline-offset: 3px;
   }
 
   .checkbox-field .checkmark {

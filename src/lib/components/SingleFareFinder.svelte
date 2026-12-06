@@ -1,4 +1,5 @@
 <script lang="ts">
+  import SelectField from '$lib/components/SelectField.svelte';
   import FareStationInput from './FareStationInput.svelte';
   import FareStationCorrection from './FareStationCorrection.svelte';
   import type { StationSearchResult } from '$lib/data/stationService';
@@ -19,6 +20,14 @@
   let message = $state('');
   let noFare = $state(false);
   let loading = $state(false);
+  let slowLookup = $state(false);
+
+  $effect(() => {
+    slowLookup = false;
+    if (!loading) return;
+    const timer = window.setTimeout(() => { slowLookup = true; }, 2500);
+    return () => window.clearTimeout(timer);
+  });
   let requestId = 0;
   const currency = new Intl.NumberFormat('en-GB', { style: 'currency', currency: 'GBP' });
   const tflFinder = 'https://tfl.gov.uk/fares/find-fares/tube-and-rail-fares/single-fare-finder';
@@ -172,7 +181,7 @@
       <form onsubmit={checkFare}>
         <div class="stations">
           <FareStationInput label="From" bind:station={() => displayedOrigin, (station) => { origin = station; clearResult(); }} />
-          <button class="swap" type="button" aria-label="Swap stations" title="Swap stations" disabled={!origin || !destination} onclick={swapStations}>
+          <button class="swap tooltip" type="button" aria-label="Swap stations" data-tooltip="Swap stations" disabled={!origin || !destination} onclick={swapStations}>
             <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
               <path d="M4 8h15m-4-4 4 4-4 4M20 16H5m4-4-4 4 4 4" />
             </svg>
@@ -185,11 +194,9 @@
         <div class="fare-controls">
           <div class="passenger-field">
             <label for={`${id}-passenger`}>Passenger</label>
-            <select class="input-field" id={`${id}-passenger`} bind:value={passenger} onchange={() => clearResult()}>
-              {#each QUICK_FARE_PASSENGERS as option (option.id)}
-                <option value={option.id}>{option.label}</option>
-              {/each}
-            </select>
+            <SelectField id={`${id}-passenger`} bind:value={passenger} onchange={() => clearResult()}
+              options={QUICK_FARE_PASSENGERS.map(({ id, label }) => ({ value: id, label }))}
+            />
           </div>
           <button class="btn-primary" type="submit" disabled={loading}>{loading ? 'Checking…' : 'Check fare'}</button>
         </div>
@@ -204,7 +211,11 @@
         <p>Use the same card or device for every touch-in. Further bus and tram rides within {HOPPER_WINDOW_MINUTES} minutes of your first touch-in are included in the Hopper fare.</p>
         <p><a href="https://tfl.gov.uk/how-to-pay/check-travel-costs/bus-and-tram-fares">Bus and tram discounts, caps and passes</a></p>
       {:else if loading}
-        <p>Checking fares with TfL…</p>
+        <p>{slowLookup ? 'Still waiting for TfL fares…' : 'Checking fares with TfL…'}</p>
+        <div class="fare-skeleton" aria-hidden="true">
+          <span></span><span></span>
+          <span></span><span></span>
+        </div>
       {:else if message}
         <p>{message}</p>
         {#if noFare}
@@ -243,7 +254,7 @@
             {#if route.otherTickets.length}
               {#if showPayAsYouGo}
                 <details class="fare-details">
-                  <summary>Other tickets</summary>
+                  <summary class="app-disclosure">Other tickets</summary>
                   {@render ticketPrices(route.otherTickets)}
                 </details>
               {:else}
@@ -336,7 +347,6 @@
   .fare-controls { grid-template-columns: minmax(0, 1fr) auto; }
   .passenger-field { display: grid; gap: 0.4rem; }
   .passenger-field label { color: var(--color-text-secondary); font-size: 0.8rem; font-weight: 650; }
-  select { width: 100%; min-height: 44px; font-size: 1rem; }
   form .btn-primary { min-height: 44px; justify-content: center; }
   .swap {
     display: grid;
@@ -356,6 +366,21 @@
   .route-fare { display: grid; gap: 0.5rem; padding-top: 0.75rem; border-top: 1px solid var(--color-border); }
   .route-fare h4 { margin: 0; font-size: 0.95rem; }
   .route-fare .payment-note { color: var(--color-oyster-blue-light); }
+  .fare-skeleton {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 0.75rem;
+    animation: reveal-fare-skeleton 0s 160ms both;
+  }
+  .fare-skeleton span {
+    height: 1rem;
+    width: min(100%, 9rem);
+    border-radius: 4px;
+    background: var(--color-bg-glass-hover);
+  }
+  .fare-skeleton span:nth-child(even) { width: 3rem; }
+  @keyframes reveal-fare-skeleton { from { visibility: hidden; } to { visibility: visible; } }
+
   .ticket-list { display: grid; gap: 0.45rem; margin: 0; }
   .ticket { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0.15rem 0.75rem; align-items: baseline; }
   dt { color: var(--color-text-primary); font-size: 0.9rem; font-weight: 650; }

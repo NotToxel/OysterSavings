@@ -26,9 +26,6 @@ export const cards = writable<CardState[]>([]);
 /** Active card ID — 'combined' shows aggregated data */
 export const activeCardId = writable<string>('combined');
 
-/** Store indicating if card switching is currently happening to show spinner/yield loop */
-export const isSwitchingCard = writable<boolean>(false);
-
 /** "What-If" fare type override for Combined view */
 export const combinedFareTypeOverride = writable<FareType>('none');
 
@@ -126,6 +123,23 @@ export function mergeIntoCard(cardId: string, newRawJourneys: ParsedJourney[]): 
 // Derived stores — dual-mode (per-card or combined)
 // ──────────────────────────────────────────────────────────────
 
+// Derived stores restart when the last route subscriber leaves. Reuse the latest
+// result for each live data snapshot while its other inputs are unchanged.
+function memoizeSnapshot<Snapshot extends object, Inputs extends unknown[], Result>(
+  calculate: (inputs: [Snapshot, ...Inputs]) => Result,
+): (inputs: [Snapshot, ...Inputs]) => Result {
+  const cache = new WeakMap<Snapshot, { inputs: Inputs; result: Result }>();
+  return ([snapshot, ...inputs]) => {
+    const cached = cache.get(snapshot);
+    if (cached && inputs.every((input, index) => Object.is(input, cached.inputs[index]))) {
+      return cached.result;
+    }
+    const result = calculate([snapshot, ...inputs]);
+    cache.set(snapshot, { inputs, result });
+    return result;
+  };
+}
+
 /** Helper: get the active card object, or null if combined */
 const activeCard = derived(
   [cards, activeCardId],
@@ -203,7 +217,7 @@ export const excludedJourneys = derived(
 /** Classified journeys — in combined mode, attaches card metadata to each journey */
 export const classifiedJourneys = derived(
   [cards, activeCard],
-  ([$cards, $activeCard]): ClassifiedJourney[] => {
+  memoizeSnapshot(([$cards, $activeCard]): ClassifiedJourney[] => {
     if ($activeCard) return $activeCard.classifiedJourneys;
     // Combined: merge all cards' journeys with card metadata, sort chronologically
     const all: MultiCardClassifiedJourney[] = [];
@@ -219,21 +233,21 @@ export const classifiedJourneys = derived(
     }
     all.sort((a, b) => a.raw.date.getTime() - b.raw.date.getTime());
     return all;
-  }
+  })
 );
 
 export const fareResults = derived(
   [cards, activeCard],
-  ([$cards, $activeCard]) => {
+  memoizeSnapshot(([$cards, $activeCard]) => {
     if ($activeCard) return $activeCard.fareResults;
     return $cards.flatMap(c => c.fareResults);
-  }
+  })
 );
 
 // Cap analysis — in combined mode, sum per-card independent caps by date
 export const dailyCapResults = derived(
   [cards, activeCard],
-  ([$cards, $activeCard]) => {
+  memoizeSnapshot(([$cards, $activeCard]) => {
     if ($activeCard) return $activeCard.dailyCapResults;
     if ($cards.length === 0) return [];
     if ($cards.length === 1) return $cards[0].dailyCapResults;
@@ -262,12 +276,12 @@ export const dailyCapResults = derived(
     return Array.from(dayMap.values()).sort(
       (a, b) => a.dateObj.getTime() - b.dateObj.getTime()
     );
-  }
+  })
 );
 
 export const weeklyCapResults = derived(
   [cards, activeCard],
-  ([$cards, $activeCard]) => {
+  memoizeSnapshot(([$cards, $activeCard]) => {
     if ($activeCard) return $activeCard.weeklyCapResults;
     if ($cards.length === 0) return [];
     if ($cards.length === 1) return $cards[0].weeklyCapResults;
@@ -295,7 +309,7 @@ export const weeklyCapResults = derived(
     return Array.from(weekMap.values()).sort(
       (a, b) => a.weekStart.getTime() - b.weekStart.getTime()
     );
-  }
+  })
 );
 
 export const capSummary = derived(
@@ -445,15 +459,15 @@ if (isBrowser) {
 
 export const savingsResult = derived(
   [classifiedJourneys, selectedFareType, fareTypeCost, includeOysterCost, useAlternativeFares],
-  ([$classifiedJourneys, $selectedFareType, $fareTypeCost, $includeOysterCost, $useAlternativeFares]) => {
+  memoizeSnapshot(([$classifiedJourneys, $selectedFareType, $fareTypeCost, $includeOysterCost, $useAlternativeFares]) => {
     if ($classifiedJourneys.length === 0) return null;
     return calculateFareTypeSavings($classifiedJourneys, $selectedFareType, $fareTypeCost, $includeOysterCost, $useAlternativeFares);
-  }
+  })
 );
 
 export const combinedSimulation = derived(
   [cards, activeCardId, dailyCapResults, weeklyCapResults, useAlternativeFares],
-  ([$cards, $activeCardId, $dailyCapResults, $weeklyCapResults, $useAlternativeFares]) => {
+  memoizeSnapshot(([$cards, $activeCardId, $dailyCapResults, $weeklyCapResults, $useAlternativeFares]) => {
     if ($activeCardId !== 'combined' || $cards.length <= 1) return null;
 
     const discountNames: Record<FareType, string> = {
@@ -662,7 +676,7 @@ export const combinedSimulation = derived(
       consolidationDays,
       consolidationBenefit: Math.max(0, Math.round((standardSplitSpend - standardCombinedSpend) * 100) / 100),
     };
-  }
+  })
 );
 
 
@@ -677,12 +691,21 @@ export const detectedDiscount = derived(
   }
 );
 
+export const detectedFareSavings = derived(
+  [classifiedJourneys, detectedDiscount],
+  memoizeSnapshot(([$classifiedJourneys, $detectedDiscount]) =>
+    $classifiedJourneys.length
+      ? calculateFareTypeSavings($classifiedJourneys, $detectedDiscount, 0, false)
+      : null
+  )
+);
+
 export const productComparison = derived(
   [classifiedJourneys, selectedFareType, fareTypeCost, includeStudentPhotocardFee, useAlternativeFares],
-  ([$classifiedJourneys, $selectedFareType, $fareTypeCost, $includeStudentPhotocardFee, $useAlternativeFares]) => {
+  memoizeSnapshot(([$classifiedJourneys, $selectedFareType, $fareTypeCost, $includeStudentPhotocardFee, $useAlternativeFares]) => {
     if ($classifiedJourneys.length === 0) return [];
     return calculateProductComparison($classifiedJourneys, $selectedFareType, $fareTypeCost, $includeStudentPhotocardFee, $useAlternativeFares);
-  }
+  })
 );
 
 export const analysisPeriodText = derived(

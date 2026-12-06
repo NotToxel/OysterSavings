@@ -1,21 +1,11 @@
 <script lang="ts">
-  import { cards, activeCardId, isDemoMode, isSwitchingCard } from '$lib/stores/stores';
+  import { cards, activeCardId, isDemoMode } from '$lib/stores/stores';
 
   let { onAddData }: { onAddData?: () => void } = $props();
 
   let showSelector = $derived($cards.length > 1);
   let showAddButton = $derived($cards.length >= 1);
 
-  function selectCard(id: string) {
-    if ($activeCardId === id) return;
-    $isSwitchingCard = true;
-    setTimeout(() => {
-      $activeCardId = id;
-      setTimeout(() => {
-        $isSwitchingCard = false;
-      }, 50);
-    }, 50);
-  }
 </script>
 
 {#if showSelector || showAddButton}
@@ -26,7 +16,7 @@
           <button
             class="card-pill"
             class:active={$activeCardId === card.id}
-            onclick={() => selectCard(card.id)}
+            onclick={() => ($activeCardId = card.id)}
             style="--card-accent: {card.color}"
           >
             <span class="card-dot" style="background: {card.color}"></span>
@@ -36,7 +26,7 @@
         <button
           class="card-pill combined-pill"
           class:active={$activeCardId === 'combined'}
-          onclick={() => selectCard('combined')}
+          onclick={() => ($activeCardId = 'combined')}
         >
           <span class="card-dot combined-dot"></span>
           <span class="card-pill-label">Combined</span>
@@ -46,10 +36,10 @@
 
     {#if showAddButton}
       <button
-        class="add-card-btn"
+        class="add-card-btn tooltip"
         disabled={$isDemoMode}
         onclick={() => onAddData?.()}
-        title={$isDemoMode ? "Cannot add data in Demo Mode. Exit Demo Mode to upload more data." : "Upload another CSV file"}
+        data-tooltip={$isDemoMode ? "Cannot add data in Demo Mode. Exit Demo Mode to upload more data." : "Upload another CSV file"}
       >
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
           <line x1="12" y1="5" x2="12" y2="19" />

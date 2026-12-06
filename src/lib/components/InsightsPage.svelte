@@ -6,6 +6,7 @@
     capSummary,
     selectedFareType,
     detectedDiscount,
+    detectedFareSavings,
   } from "$lib/stores/stores";
   import {
     FARE_TYPES,
@@ -26,7 +27,6 @@
     calculateExpectedFare,
     calculateFareTypeFare,
   } from "$lib/engine/fareCalculator";
-  import { calculateFareTypeSavings } from "$lib/engine/savingsEngine";
 
   // State for student rates toggle
   let forceStudentView = $state(false);
@@ -337,18 +337,11 @@
   });
 
   // Calculate simulated PAYG spend under the detected active discount
-  let detectedPaygSpend = $derived.by(() => {
-    const j = $classifiedJourneys;
-    if (j.length === 0) return 0;
-    const detected = $detectedDiscount;
-    if (detected === 'none') {
-      const res = calculateFareTypeSavings(j, 'none', 0, false);
-      return res.totalExpectedSpend;
-    } else {
-      const res = calculateFareTypeSavings(j, detected, 0, false);
-      return res.totalFareTypeSpend;
-    }
-  });
+  let detectedPaygSpend = $derived(
+    ($detectedDiscount === 'none'
+      ? $detectedFareSavings?.totalExpectedSpend
+      : $detectedFareSavings?.totalFareTypeSpend) ?? 0
+  );
 
   let hasContactlessOnlyJourneys = $derived(
     $classifiedJourneys.some(journeyUsesContactlessOnlyStation),
@@ -418,6 +411,10 @@
   });
 
   // Derived saving tips
+  let capsByDate = $derived(new Map($dailyCapResults.map(day => [day.date, day])));
+
+  let showNearPeakJourneys = $state(false);
+
   let savingTips = $derived.by(() => {
     const j = $classifiedJourneys;
     if (j.length === 0) return [];
@@ -493,7 +490,7 @@
           const saving = Math.max(0, currentConcession - offPeakConcession);
 
           if (saving > 0) {
-            const dayResult = $dailyCapResults.find(d => d.date === jj.raw.dateStr);
+            const dayResult = capsByDate.get(jj.raw.dateStr);
             const wasCapHit = dayResult ? dayResult.capHit : false;
 
             nearPeakCount++;
@@ -951,11 +948,11 @@
   // Detected discount savings info
   let detectedDiscountInfo = $derived.by(() => {
     const discount = $detectedDiscount;
-    if (discount === 'none' || discount === 'student' || $classifiedJourneys.length === 0) {
+    const res = $detectedFareSavings;
+    if (discount === 'none' || discount === 'student' || !res) {
       return null;
     }
     
-    const res = calculateFareTypeSavings($classifiedJourneys, discount, 0, false);
     const savings = Math.max(0, res.totalExpectedSpend - res.totalActualSpend);
     
     return {
@@ -1155,10 +1152,11 @@
 
                     {#if tip.id === "near_peak" && tip.journeys && tip.journeys.length > 0}
                       <div class="near-peak-list-wrapper">
-                        <details class="near-peak-details">
-                          <summary class="near-peak-summary"
+                        <details class="near-peak-details" bind:open={showNearPeakJourneys}>
+                          <summary class="near-peak-summary app-disclosure"
                             >🔍 View {tip.journeys.length} near-peak journeys</summary
                           >
+                          {#if showNearPeakJourneys}
                           <div class="near-peak-items">
                             {#each tip.journeys as npJ}
                               <div class="near-peak-item" style="border-left: 3px solid {npJ.wasCapHit ? 'var(--color-text-muted)' : 'var(--color-oyster-blue)'};">
@@ -1197,6 +1195,7 @@
                               </div>
                             {/each}
                           </div>
+                          {/if}
                         </details>
                       </div>
                     {/if}

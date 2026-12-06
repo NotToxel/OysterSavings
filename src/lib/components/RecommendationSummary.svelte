@@ -24,7 +24,7 @@
       <p class="context">Based on {$classifiedJourneys.length} journeys across {$weeklyCapResults.length} recorded weeks, using {comparison.zoneRange} for the Travelcard comparison.</p>
       <p class="context">Scenario: <strong>{FARE_TYPES[$selectedFareType].name}</strong>. {$selectedFareType === 'none' ? 'Concession products are excluded until you select an eligible discount.' : 'Only use this scenario if you qualify for the selected discount; eligibility is not verified by the app.'}</p>
       <details>
-        <summary>Assumptions and costs</summary>
+        <summary class="app-disclosure">Assumptions and costs</summary>
         <p>Projected costs apply current modelled fares to your recorded travel pattern; they are estimates, not a TfL quote. Chart visibility does not affect this recommendation. Pass comparisons include journeys outside their coverage as additional PAYG spend.</p>
         {#if $selectedFareType === 'railcard' || $selectedFareType === 'disabled'}<p>Railcard purchase cost is excluded. Check the card cost settings when comparing a new purchase.</p>{/if}
         <p>Use the comparison settings to choose a discount and include available card fees.</p>

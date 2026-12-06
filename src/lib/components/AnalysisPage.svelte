@@ -1,4 +1,6 @@
 <script lang="ts">
+  import type { Readable } from "svelte/store";
+  import SelectField from '$lib/components/SelectField.svelte';
   import {
     classifiedJourneys,
     fareResults,
@@ -16,9 +18,7 @@
     activeCardId,
     type MultiCardClassifiedJourney,
     combinedSimulation,
-    isSwitchingCard,
   } from "$lib/stores/stores";
-  import { calculateFareTypeSavings } from "$lib/engine/savingsEngine";
   import {
     FARE_TYPES,
     type FareType,
@@ -70,17 +70,26 @@
   let selectedSimCardId = $state<string>("");
   let journeyViewMode = $state<"table" | "timeline" | "split">("table");
 
+  type CapSimulation = typeof combinedSimulation extends Readable<infer Value> ? Value : never;
+  let capSimulation = $state.raw<CapSimulation>(null);
+
+  $effect(() => {
+    if (activeTab === "caps" || (activeTab === "journeys" && journeyViewMode === "timeline")) {
+      return combinedSimulation.subscribe(value => { capSimulation = value; });
+    }
+  });
+
   let activeSim = $derived(
-    $combinedSimulation?.simulations[selectedSimCardId] ?? null,
+    capSimulation?.simulations[selectedSimCardId] ?? null,
   );
 
   $effect(() => {
-    if ($combinedSimulation) {
+    if (capSimulation) {
       if (
         !selectedSimCardId ||
-        !$combinedSimulation.simulations[selectedSimCardId]
+        !capSimulation.simulations[selectedSimCardId]
       ) {
-        selectedSimCardId = $combinedSimulation.optimalCardId;
+        selectedSimCardId = capSimulation.optimalCardId;
       }
     } else {
       selectedSimCardId = "";
@@ -472,15 +481,19 @@
       }
     }
 
+    const actualCapsByWeek = new Map($weeklyCapResults.map(week => [week.weekStart.getTime(), week]));
+    const optimalSim = capSimulation?.simulations[capSimulation.optimalCardId];
+    const simulatedCapsByWeek = new Map(
+      optimalSim?.simulatedWeeklyCaps.map(week => [week.weekStart.getTime(), week]),
+    );
+
     // Convert to week groups and compute summaries
     const weeks: TimelineWeekGroup[] = Array.from(weekMap.values()).map((w) => {
       w.days.sort((a, b) => a.dateObj.getTime() - b.dateObj.getTime());
 
       const keyTime = w.weekStart.getTime();
 
-      const actualWeek = $weeklyCapResults?.find(
-        (wr) => wr.weekStart.getTime() === keyTime,
-      );
+      const actualWeek = actualCapsByWeek.get(keyTime);
       const actualSpend =
         actualWeek?.totalSpend ??
         w.days.reduce(
@@ -492,21 +505,9 @@
       const capLimit =
         actualWeek?.weeklyCap ?? lookupWeeklyCap(maxZoneRange, "none");
 
-      let simulatedSpend = actualSpend;
-      let simCapHit = false;
-      if ($combinedSimulation) {
-        const optimalSim =
-          $combinedSimulation.simulations[$combinedSimulation.optimalCardId];
-        if (optimalSim) {
-          const simWeek = optimalSim.simulatedWeeklyCaps.find(
-            (sw) => sw.weekStart.getTime() === keyTime,
-          );
-          if (simWeek) {
-            simulatedSpend = simWeek.totalSpend;
-            simCapHit = simWeek.capHit;
-          }
-        }
-      }
+      const simulatedWeek = simulatedCapsByWeek.get(keyTime);
+      const simulatedSpend = simulatedWeek?.totalSpend ?? actualSpend;
+      const simCapHit = simulatedWeek?.capHit ?? false;
 
       const savings = Math.max(
         0,
@@ -578,19 +579,10 @@
   <CardSelector onAddData={() => (showAddDialog = true)} />
 
   <div class="analysis-content-wrapper">
-    {#if $isSwitchingCard}
-      <div class="card-switching-overlay">
-        <div class="switching-spinner-box">
-          <div class="tfl-switching-spinner"></div>
-          <span class="switching-text">Updating Dashboard...</span>
-        </div>
-      </div>
-    {/if}
-
     <RecommendationSummary showCompareAction />
 
     <!-- Tab navigation -->
-    <div class="tab-nav" style="margin-bottom: 1.5rem; opacity: {$isSwitchingCard ? 0.35 : 1}; pointer-events: {$isSwitchingCard ? 'none' : 'auto'}; transition: opacity 0.2s;">
+    <div class="tab-nav" style="margin-bottom: 1.5rem;">
     <button
       class="tab-btn"
       class:active={activeTab === "insights"}
@@ -1420,15 +1412,11 @@
 
         <div class="setting-group">
           <label class="setting-label" for="fare-type-select">Fare Type</label>
-          <select
-            class="input-field"
+          <SelectField
             id="fare-type-select"
             bind:value={$selectedFareType}
-          >
-            {#each fareTypeOptions as opt}
-              <option value={opt.value}>{opt.label}</option>
-            {/each}
-          </select>
+            options={fareTypeOptions}
+          />
         </div>
 
         {#if $selectedFareType === "railcard" || $selectedFareType === "disabled"}
@@ -2032,9 +2020,9 @@
   {:else if activeTab === "caps"}
     <!-- Cap Analysis -->
     <div class="cap-layout">
-      {#if $activeCardId === "combined" && $cards.length > 1 && $combinedSimulation && activeSim}
+      {#if $activeCardId === "combined" && $cards.length > 1 && capSimulation && activeSim}
         {@const optimalSim =
-          $combinedSimulation.simulations[$combinedSimulation.optimalCardId]}
+          capSimulation.simulations[capSimulation.optimalCardId]}
         <div class="glass-card consolidation-simulation-card animate-fade-in">
           <div class="consolidation-glow"></div>
 
@@ -2072,7 +2060,7 @@
                 style="font-size: 0.8rem; color: var(--color-text-muted); margin-right: 0.5rem;"
                 >Simulate using card:</span
               >
-              {#each Object.values($combinedSimulation.simulations) as sim}
+              {#each Object.values(capSimulation.simulations) as sim}
                 {@const simCard = $cards.find((c) => c.id === sim.cardId)}
                 <button
                   class="cost-btn"
@@ -2101,7 +2089,7 @@
             </div>
 
             <!-- Optimal Strategy Banner -->
-            {#if selectedSimCardId === $combinedSimulation.optimalCardId}
+            {#if selectedSimCardId === capSimulation.optimalCardId}
               {#if activeSim.netDifference > 0}
                 <div
                   class="glass-card"
@@ -2131,7 +2119,7 @@
                 class="glass-card"
                 style="background: rgba(251, 191, 36, 0.08); border: 1px solid rgba(251, 191, 36, 0.25); border-radius: 12px; padding: 1rem; margin-bottom: 1.25rem; display: flex; align-items: flex-start; gap: 0.75rem; cursor: pointer; text-align: left; font-family: inherit; font-size: inherit; color: inherit; width: 100%;"
                 onclick={() => {
-                  selectedSimCardId = $combinedSimulation.optimalCardId;
+                  if (capSimulation) selectedSimCardId = capSimulation.optimalCardId;
                 }}
               >
                 <span style="font-size: 1.25rem; line-height: 1;">⚠️</span>
@@ -2170,7 +2158,7 @@
                 <div
                   style="font-size: 1.6rem; font-weight: 900; color: #fff; margin-top: 0.25rem;"
                 >
-                  £{$combinedSimulation.actualTotalSpend.toFixed(2)}
+                  £{capSimulation.actualTotalSpend.toFixed(2)}
                 </div>
                 <div
                   style="font-size: 0.75rem; color: var(--color-text-secondary); margin-top: 0.25rem;"
@@ -2245,17 +2233,17 @@
               </div>
             {/if}
 
-            {#if $combinedSimulation.consolidationBenefit > 0}
+            {#if capSimulation.consolidationBenefit > 0}
               <div
                 class="glass-card consolidation-savings-details"
                 style="margin-bottom: 1.25rem;"
               >
                 <div style="font-weight: 700; color: #fff; margin-bottom: 0.5rem; display: flex; align-items: center; gap: 0.35rem; justify-content: space-between; flex-wrap: wrap;">
                   <span style="display: flex; align-items: center; gap: 0.35rem;">
-                    🔗 Capping Consolidation savings: <strong>£{$combinedSimulation.consolidationBenefit.toFixed(2)}</strong>
+                    🔗 Capping Consolidation savings: <strong>£{capSimulation.consolidationBenefit.toFixed(2)}</strong>
                   </span>
                   <span style="font-size: 0.72rem; color: var(--color-text-muted);">
-                    Applied across {$combinedSimulation.consolidationDays?.length ?? 0} days
+                    Applied across {capSimulation.consolidationDays?.length ?? 0} days
                   </span>
                 </div>
                 <p style="font-size: 0.8rem; color: var(--color-text-secondary); margin: 0 0 0.75rem 0; line-height: 1.4;">
@@ -2263,7 +2251,7 @@
                 </p>
 
                 <div class="consolidation-days-list">
-                  {#each $combinedSimulation.consolidationDays || [] as day}
+                  {#each capSimulation.consolidationDays || [] as day}
                     <div class="consolidation-day-row">
                       <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.5rem;">
                         <span style="font-weight: 600; font-size: 0.8rem; color: #fff;">{day.date}</span>
@@ -2598,7 +2586,11 @@
 </div>
 
 <style>
-  /* Card switching loading styles */
+  .timeline-week-block {
+    content-visibility: auto;
+    contain-intrinsic-size: auto 24rem;
+  }
+
   .analysis-content-wrapper {
     position: relative;
     min-height: 200px;
