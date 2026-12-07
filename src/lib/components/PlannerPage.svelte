@@ -194,19 +194,8 @@
     pinned?: boolean;
   } | null>(null);
 
-  // Daily cap and journey summary tooltip state
-  let dailyCapTooltipData = $state<{
-    visible: boolean;
-    x: number;
-    y: number;
-    placement: 'above' | 'below';
-    day: ForecastDay;
-    view: "cap" | "journeys";
-    pinned?: boolean;
-  } | null>(null);
-
-  let dailyDetailsTrigger: HTMLElement | undefined;
-  let dailyDetailsClose = $state<HTMLButtonElement>();
+  let selectedCalendarDay = $state<Date>();
+  let dayDetailsDialog: HTMLDialogElement;
 
   let isDesktop = $state(true);
 
@@ -221,7 +210,7 @@
   });
 
   $effect(() => {
-    const anyTooltipPinned = (weeklyCapTooltipData?.pinned || dailyCapTooltipData?.pinned || fareTooltipData?.pinned || warningTooltipData?.pinned || oddPeriodTooltipData?.pinned);
+    const anyTooltipPinned = (weeklyCapTooltipData?.pinned || fareTooltipData?.pinned || warningTooltipData?.pinned || oddPeriodTooltipData?.pinned);
     if (anyTooltipPinned) {
       document.body.style.overflow = 'hidden';
     } else {
@@ -416,59 +405,23 @@
     }
   }
 
-  function showDailyCapTooltip(target: HTMLElement, day: ForecastDay | undefined, isHover: boolean, view: "cap" | "journeys" = "cap") {
-    if (!day || (isHover && dailyCapTooltipData?.pinned)) return;
-
-    if (isHover && !window.matchMedia('(hover: hover)').matches) {
+  async function selectCalendarDay(target: HTMLButtonElement, date: Date, hasJourneys: boolean) {
+    if (!hasJourneys) {
+      quickAddOnDate(date);
       return;
     }
 
-    const rect = target.getBoundingClientRect();
-    const placement = rect.top > window.innerHeight - rect.bottom ? 'above' : 'below';
-    dailyCapTooltipData = {
-      visible: true,
-      x: calculateTooltipX(target, 380),
-      y: placement === 'above' ? rect.top : rect.bottom,
-      placement,
-      day,
-      view,
-      pinned: !isHover,
-    };
-  }
-
-  function hideDailyCapTooltip(event?: Event, force = false) {
-    if (event && event.type === 'mouseleave' && !window.matchMedia('(hover: hover)').matches) {
-      return;
-    }
-    if (dailyCapTooltipData) {
-      if (!force && dailyCapTooltipData.pinned && event?.type === 'mouseleave') {
-        return;
-      }
-      const restoreFocus = dailyCapTooltipData.pinned && dailyCapTooltipData.view === "journeys";
-      dailyCapTooltipData.visible = false;
-      dailyCapTooltipData.pinned = false;
-      if (restoreFocus) dailyDetailsTrigger?.focus();
-    }
-  }
-
-  async function handleDailyCapClick(target: HTMLElement, day: ForecastDay | undefined, view: "cap" | "journeys" = "cap") {
-    if (dailyCapTooltipData?.visible && dailyCapTooltipData.pinned) {
-      hideDailyCapTooltip(undefined, true);
-    } else {
-      handleGlobalBackdropPointerDown();
-      showDailyCapTooltip(target, day, false, view);
-      if (view === "journeys") {
-        dailyDetailsTrigger = target;
-        await tick();
-        dailyDetailsClose?.focus();
-      }
-    }
+    handleGlobalBackdropPointerDown();
+    target.focus({ preventScroll: true });
+    selectedCalendarDay = date;
+    await tick();
+    dayDetailsDialog.showModal();
   }
 
   let rulesById = $derived(new Map($recurrenceRules.map(rule => [rule.id, rule])));
 
   function editJourneyFromSummary(rule: RecurrenceRule) {
-    hideDailyCapTooltip(undefined, true);
+    dayDetailsDialog.close();
     editRule(rule);
   }
 
@@ -512,7 +465,6 @@
 
   function handleGlobalBackdropPointerDown() {
     hideWeeklyCapTooltip(undefined, true);
-    hideDailyCapTooltip(undefined, true);
     hideFareTooltip(undefined, true);
     hideWarningTooltip(undefined, true);
     hideOddPeriodTooltip(undefined, true);
@@ -523,7 +475,6 @@
     if (!target) return;
     if (
       target.closest('.weekly-cap-hovercard') ||
-      target.closest('.daily-cap-hovercard') ||
       target.closest('.fare-hovercard') ||
       target.closest('.warning-hovercard') ||
       target.closest('.odd-period-hovercard')
@@ -531,7 +482,6 @@
       return;
     }
     hideWeeklyCapTooltip(undefined, true);
-    hideDailyCapTooltip(undefined, true);
     hideFareTooltip(undefined, true);
     hideWarningTooltip(undefined, true);
     hideOddPeriodTooltip(undefined, true);
@@ -566,7 +516,6 @@
         hideFareTooltip();
         hideWarningTooltip();
         hideWeeklyCapTooltip();
-        hideDailyCapTooltip();
       });
     }
   });
@@ -3773,8 +3722,8 @@
           <div style="display: flex; align-items: center; gap: 0.5rem;">
             <button
               type="button"
-              class="btn-secondary"
-              style="padding: 0.375rem 0.75rem;"
+              class="btn-secondary calendar-month-button"
+              aria-label="Previous month"
               onclick={prevMonth}>←</button
             >
             <h2
@@ -3788,8 +3737,8 @@
             </h2>
             <button
               type="button"
-              class="btn-secondary"
-              style="padding: 0.375rem 0.75rem;"
+              class="btn-secondary calendar-month-button"
+              aria-label="Next month"
               onclick={nextMonth}>→</button
             >
           </div>
@@ -3822,50 +3771,25 @@
               {@const dateKey = formatLocalDate(day.date)}
               {@const dayJourneys = journeysByDate.get(dateKey) || []}
               {@const forecast = forecastByDate.get(dateKey)}
-              <div
+              <button
+                type="button"
                 class="calendar-cell max-xl:!min-h-[65px] max-xl:!p-1"
                 class:other-month={!day.isCurrentMonth}
                 class:cap-hit={forecast?.capHitFareType}
                 class:has-journeys={dayJourneys.length > 0}
-                class:in-planning-period={dateKey >= planStart &&
-                  dateKey <= planEnd}
-                role="button"
-                tabindex="0"
-                aria-label={`${day.date.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' })}${dayJourneys.length > 0 ? `, ${dayJourneys.length} planned ${dayJourneys.length === 1 ? 'journey' : 'journeys'}, £${forecast?.cappedFareFareType.toFixed(2) ?? '0.00'} after caps` : ', no planned journeys'}. Press Enter to add a journey.`}
-                onclick={() => quickAddOnDate(day.date)}
-                onkeydown={(e) => {
-                  if (e.key === "Enter" && e.target === e.currentTarget) quickAddOnDate(day.date);
-                }}
-                style="cursor: pointer;"
+                class:in-planning-period={dateKey >= planStart && dateKey <= planEnd}
+                aria-haspopup="dialog"
+                aria-label={`${day.date.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' })}${dayJourneys.length ? `, ${dayJourneys.length} planned ${dayJourneys.length === 1 ? 'journey' : 'journeys'}${forecast ? `, £${forecast.cappedFareFareType.toFixed(2)} after caps` : ''}. View day details.` : ', no planned journeys. Add a journey.'}`}
+                onclick={(e) => selectCalendarDay(e.currentTarget, day.date, dayJourneys.length > 0)}
               >
-                <div class="day-number">{day.date.getDate()}</div>
+                <span class="day-number">{day.date.getDate()}</span>
                 {#if dayJourneys.length > 0}
-                  <button
-                    class="clear-day-btn max-xl:!opacity-100 max-xl:!top-[2px] max-xl:!right-[2px] max-xl:!w-4 max-xl:!h-4 max-xl:!text-[0.5rem]"
-                    onclick={(e) => {
-                      e.stopPropagation();
-                      clearJourneysForDate(dateKey);
-                    }}
-                    aria-label="Clear journeys for this day"
-                  >
-                    ✕
-                  </button>
+                  <span class="day-journey-count max-xl:text-[0.6rem]">
+                    <span class="max-[440px]:hidden">{dayJourneys.length} trip{dayJourneys.length > 1 ? "s" : ""}</span>
+                    <span class="hidden max-[440px]:inline">{dayJourneys.length}x</span>
+                  </span>
                   {#if forecast}
-                    <button type="button" class="day-journey-count max-xl:text-[0.6rem]"
-                      aria-label={`Show journey summary for ${day.date.toLocaleDateString('en-GB', { day: 'numeric', month: 'long' })}`}
-                      aria-haspopup="dialog"
-                      onclick={(e) => { e.stopPropagation(); handleDailyCapClick(e.currentTarget, forecast, "journeys"); }}
-                    >
-                      <span class="max-[440px]:hidden">{dayJourneys.length} trip{dayJourneys.length > 1 ? "s" : ""}</span>
-                      <span class="hidden max-[440px]:inline">{dayJourneys.length}x</span>
-                    </button>
-                    <button type="button" class="day-spend-details"
-                      aria-label={`Show daily cap details for ${day.date.toLocaleDateString('en-GB', { day: 'numeric', month: 'long' })}, £${forecast.cappedFareFareType.toFixed(2)}`}
-                      aria-haspopup="dialog"
-                      onmouseenter={(e) => showDailyCapTooltip(e.currentTarget, forecast, true)}
-                      onmouseleave={(e) => hideDailyCapTooltip(e)}
-                      onclick={(e) => { e.stopPropagation(); handleDailyCapClick(e.currentTarget, forecast); }}
-                    >
+                    <span class="day-spend-details">
                       <span class="day-spend-value">£{forecast.cappedFareFareType.toFixed(2)}</span>
                     <span class="mini-cap-bar" aria-hidden="true" style="display: flex; gap: 0; background: rgba(255, 255, 255, 0.1); overflow: hidden; border-radius: 2px; height: 3px;">
                       {#if forecast.busProgressFareType && forecast.busProgressFareType > 0}
@@ -3883,21 +3807,21 @@
                         ></span>
                       {/if}
                     </span>
-                    </button>
+                    </span>
                     {#if forecast.isTotalCapHitFareType}
-                      <div class="cap-hit-label max-xl:text-[0.5rem]">
+                      <span class="cap-hit-label max-xl:text-[0.5rem]">
                         <span class="max-sm:hidden">Cap Hit ✓</span>
                         <span class="hidden max-sm:inline">Cap ✓</span>
-                      </div>
+                      </span>
                     {:else if forecast.isBusCapHitFareType}
-                      <div class="cap-hit-label bus max-xl:text-[0.5rem]">
+                      <span class="cap-hit-label bus max-xl:text-[0.5rem]">
                         <span class="max-sm:hidden">Bus Cap ✓</span>
                         <span class="hidden max-sm:inline">Bus ✓</span>
-                      </div>
+                      </span>
                     {/if}
                   {/if}
                 {/if}
-              </div>
+              </button>
 
               {#if showWeeklyCapColumn && idx % 7 === 6}
                 {@const weekForecast = getForecastWeekForDate(day.date)}
@@ -5096,7 +5020,6 @@
 {/if}
 
 <svelte:window onclick={handleWindowClick} onkeydown={(event) => {
-  if (event.key === "Escape" && dailyCapTooltipData?.pinned) hideDailyCapTooltip(undefined, true);
 }} />
 
 {#if oddPeriodTooltipData && oddPeriodTooltipData.visible}
@@ -5124,7 +5047,7 @@
   </div>
 {/if}
 
-{#if weeklyCapTooltipData?.pinned || dailyCapTooltipData?.pinned || fareTooltipData?.pinned || warningTooltipData?.pinned || oddPeriodTooltipData?.pinned}
+{#if weeklyCapTooltipData?.pinned || fareTooltipData?.pinned || warningTooltipData?.pinned || oddPeriodTooltipData?.pinned}
   <button 
     type="button"
     class="tooltip-backdrop" 
@@ -5134,98 +5057,85 @@
   ></button>
 {/if}
 
-{#if dailyCapTooltipData && dailyCapTooltipData.visible}
-  {@const day = dailyCapTooltipData.day}
-  {@const showJourneys = dailyCapTooltipData.view === "journeys"}
-  {@const dailyCap = day.fareTypeDailyCap}
-  {@const busCap = day.fareTypeDailyBusCap}
-  {@const busSpend = day.cappedBusFareFareType ?? 0}
-  {@const railSpend = day.dailyCapEligibleRailFareFareType}
-  {@const combinedProgress = dailyCap > 0 ? Math.min(day.dailyCapEligibleFareFareType / dailyCap, 1) : 0}
-  {@const busProgress = busCap > 0 ? Math.min(busSpend / busCap, 1) : 0}
-  {@const railProgress = dailyCap > 0 ? Math.min(railSpend / dailyCap, 1) : 0}
-  {@const savedByDailyCap = Math.max(0, day.totalFareFareType - day.dailyCappedFareFareType)}
-  {@const savedByWeeklyCap = Math.max(0, day.dailyCappedFareFareType - day.cappedFareFareType)}
-  <div
-    class="daily-cap-hovercard"
-    class:interactable={!isDesktop || dailyCapTooltipData.pinned}
-    class:pinned={dailyCapTooltipData.pinned}
-    class:below={dailyCapTooltipData.placement === 'below'}
-    style="position: fixed; left: {dailyCapTooltipData.pinned ? '50%' : dailyCapTooltipData.x + 'px'}; top: {dailyCapTooltipData.pinned ? '50%' : dailyCapTooltipData.y + 'px'}; transform: {dailyCapTooltipData.pinned ? 'translate(-50%, -50%)' : dailyCapTooltipData.placement === 'above' ? 'translate(-50%, -100%) translateY(-10px)' : 'translate(-50%, 0) translateY(10px)'}; max-height: {dailyCapTooltipData.pinned ? 'calc(100vh - 32px)' : dailyCapTooltipData.placement === 'above' ? `min(620px, ${Math.max(120, dailyCapTooltipData.y - 22)}px)` : `min(620px, ${Math.max(120, window.innerHeight - dailyCapTooltipData.y - 22)}px)`}; z-index: 99999;"
-    role="dialog"
-    aria-label={showJourneys ? "Journey summary" : "Daily cap details"}
-  >
-    <div class="hovercard-header">
-      <div class="daily-hovercard-heading">
-        <span class="hovercard-title">{showJourneys ? "Journey summary" : "Daily Cap Details"}</span>
-        <span class="daily-hovercard-date">
-          {day.date.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' })}
-        </span>
-      </div>
-      {#if showJourneys}
-        <button type="button" class="btn-secondary" bind:this={dailyDetailsClose} onclick={() => hideDailyCapTooltip(undefined, true)}>Close</button>
-      {:else if day.isTotalCapHitFareType}
-        <span class="hovercard-status-badge capped">Combined cap hit</span>
-      {:else if day.isBusCapHitFareType}
-        <span class="hovercard-status-badge capped">Bus cap hit</span>
-      {:else}
-        <span class="hovercard-status-badge progress">Below cap</span>
+<dialog class="day-details-dialog" aria-labelledby="day-details-title" bind:this={dayDetailsDialog}>
+  {#if selectedCalendarDay}
+    {@const dateKey = formatLocalDate(selectedCalendarDay)}
+    {@const day = forecastByDate.get(dateKey)}
+    {@const journeys = journeysByDate.get(dateKey) ?? []}
+    <header class="day-details-header">
+      <h2 id="day-details-title">{selectedCalendarDay.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' })}</h2>
+      <button type="button" class="btn-secondary" onclick={() => dayDetailsDialog.close()}>Close</button>
+    </header>
+
+    <div class="day-details-body">
+      {#if day}
+        {@const dailyCap = day.fareTypeDailyCap}
+        {@const busCap = day.fareTypeDailyBusCap}
+        {@const busSpend = day.cappedBusFareFareType ?? 0}
+        {@const railSpend = day.dailyCapEligibleRailFareFareType}
+        {@const combinedProgress = dailyCap > 0 ? Math.min(day.dailyCapEligibleFareFareType / dailyCap, 1) : 0}
+        {@const busProgress = busCap > 0 ? Math.min(busSpend / busCap, 1) : 0}
+        {@const railProgress = dailyCap > 0 ? Math.min(railSpend / dailyCap, 1) : 0}
+        {@const savedByDailyCap = Math.max(0, day.totalFareFareType - day.dailyCappedFareFareType)}
+        {@const savedByWeeklyCap = Math.max(0, day.dailyCappedFareFareType - day.cappedFareFareType)}
+        <div class="daily-section-heading">
+          <h3>Daily cap details</h3>
+          {#if day.isTotalCapHitFareType}
+            <span class="hovercard-status-badge capped">Combined cap hit</span>
+          {:else if day.isBusCapHitFareType}
+            <span class="hovercard-status-badge capped">Bus cap hit</span>
+          {:else}
+            <span class="hovercard-status-badge progress">Below cap</span>
+          {/if}
+        </div>
+        <div class="daily-spend-summary">
+          <div>
+            <span class="metric-label">Projected spend</span>
+            <span class="daily-total-spend">£{day.cappedFareFareType.toFixed(2)}</span>
+          </div>
+          <div class="daily-before-cap">
+            <span class="metric-label">Before caps</span>
+            <span>£{day.totalFareFareType.toFixed(2)}</span>
+          </div>
+          {#if savedByDailyCap > 0 || savedByWeeklyCap > 0}
+            <span class="daily-saving">
+              {#if savedByDailyCap > 0}£{savedByDailyCap.toFixed(2)} saved by daily caps{/if}
+              {#if savedByDailyCap > 0 && savedByWeeklyCap > 0} · {/if}
+              {#if savedByWeeklyCap > 0}£{savedByWeeklyCap.toFixed(2)} saved by weekly caps{/if}
+            </span>
+          {/if}
+        </div>
+
+        <div class="daily-cap-breakdown" aria-label="Daily cap breakdown">
+          <div class="daily-cap-row">
+            <div class="daily-cap-row-header">
+              <span><strong>Tube &amp; rail</strong> <span class="cap-context">towards combined cap</span></span>
+              <span>£{railSpend.toFixed(2)} / £{dailyCap.toFixed(2)}</span>
+            </div>
+            <div class="daily-cap-track"><span class="daily-cap-fill rail" style={`width: ${railProgress * 100}%`}></span></div>
+          </div>
+          <div class="daily-cap-row">
+            <div class="daily-cap-row-header">
+              <span><strong>Bus &amp; tram</strong> <span class="cap-context">independent cap</span></span>
+              <span>£{busSpend.toFixed(2)} / £{busCap.toFixed(2)}</span>
+            </div>
+            <div class="daily-cap-track"><span class="daily-cap-fill bus" class:capped={day.isBusCapHitFareType} style={`width: ${busProgress * 100}%`}></span></div>
+          </div>
+          <div class="daily-cap-row combined">
+            <div class="daily-cap-row-header">
+              <span><strong>Combined PAYG</strong> <span class="cap-context">daily cap</span></span>
+              <span>£{day.dailyCapEligibleFareFareType.toFixed(2)} / £{dailyCap.toFixed(2)}</span>
+            </div>
+            <div class="daily-cap-track"><span class="daily-cap-fill combined" class:capped={day.isTotalCapHitFareType} style={`width: ${combinedProgress * 100}%`}></span></div>
+          </div>
+        </div>
+
+        <p class="daily-cap-note">Projected spend includes any weekly cap. Some special rail routes are excluded from the combined cap.</p>
       {/if}
-    </div>
-
-    <div class="hovercard-divider"></div>
-
-    {#if !showJourneys}
-      <div class="daily-spend-summary">
-        <div>
-          <span class="metric-label">Projected spend</span>
-          <span class="daily-total-spend">£{day.cappedFareFareType.toFixed(2)}</span>
-        </div>
-        <div class="daily-before-cap">
-          <span class="metric-label">Before caps</span>
-          <span>£{day.totalFareFareType.toFixed(2)}</span>
-        </div>
-        {#if savedByDailyCap > 0 || savedByWeeklyCap > 0}
-          <span class="daily-saving">
-            {#if savedByDailyCap > 0}£{savedByDailyCap.toFixed(2)} saved by daily caps{/if}
-            {#if savedByDailyCap > 0 && savedByWeeklyCap > 0} · {/if}
-            {#if savedByWeeklyCap > 0}£{savedByWeeklyCap.toFixed(2)} saved by weekly caps{/if}
-          </span>
-        {/if}
-      </div>
-
-      <div class="daily-cap-breakdown" aria-label="Daily cap breakdown">
-        <div class="daily-cap-row">
-          <div class="daily-cap-row-header">
-            <span><strong>Tube &amp; rail</strong> <span class="cap-context">towards combined cap</span></span>
-            <span>£{railSpend.toFixed(2)} / £{dailyCap.toFixed(2)}</span>
-          </div>
-          <div class="daily-cap-track"><span class="daily-cap-fill rail" style={`width: ${railProgress * 100}%`}></span></div>
-        </div>
-        <div class="daily-cap-row">
-          <div class="daily-cap-row-header">
-            <span><strong>Bus &amp; tram</strong> <span class="cap-context">independent cap</span></span>
-            <span>£{busSpend.toFixed(2)} / £{busCap.toFixed(2)}</span>
-          </div>
-          <div class="daily-cap-track"><span class="daily-cap-fill bus" class:capped={day.isBusCapHitFareType} style={`width: ${busProgress * 100}%`}></span></div>
-        </div>
-        <div class="daily-cap-row combined">
-          <div class="daily-cap-row-header">
-            <span><strong>Combined PAYG</strong> <span class="cap-context">daily cap</span></span>
-            <span>£{day.dailyCapEligibleFareFareType.toFixed(2)} / £{dailyCap.toFixed(2)}</span>
-          </div>
-          <div class="daily-cap-track"><span class="daily-cap-fill combined" class:capped={day.isTotalCapHitFareType} style={`width: ${combinedProgress * 100}%`}></span></div>
-        </div>
-      </div>
-
-      <p class="daily-cap-note">Projected spend includes any weekly cap. Some special rail routes are excluded from the combined cap.</p>
-    {:else}
       <div class="daily-journeys-section">
-        <div class="daily-journeys-heading">
-          <span>{day.journeys.length} {day.journeys.length === 1 ? 'journey' : 'journeys'}</span>
-        </div>
+        <h3 class="daily-journeys-heading">Journey summary ({journeys.length})</h3>
         <div class="daily-journey-list">
-          {#each day.journeys as journey}
+          {#each journeys as journey}
             {@const rule = rulesById.get(journey.ruleId) ?? rulesById.get(journey.ruleId.replace(/-return$/, ''))}
             {@const route = getPlannedJourneyRoute(journey)}
             <div class="daily-journey-item">
@@ -5247,9 +5157,20 @@
         </div>
         <p class="daily-cap-note">Journey fares are shown before capping.</p>
       </div>
-    {/if}
-  </div>
-{/if}
+
+      <div class="day-details-actions">
+        <button type="button" class="btn-primary" onclick={() => {
+          dayDetailsDialog.close();
+          quickAddOnDate(parseLocalDate(dateKey));
+        }}>Add journey</button>
+        <button type="button" class="btn-secondary" onclick={() => {
+          dayDetailsDialog.close();
+          clearJourneysForDate(dateKey);
+        }}>Clear day</button>
+      </div>
+    </div>
+  {/if}
+</dialog>
 
 {#if weeklyCapTooltipData && weeklyCapTooltipData.visible}
   {@const week = weeklyCapTooltipData.week}
@@ -5464,8 +5385,7 @@
     .planner-quick-start button { width: 100%; justify-content: center; white-space: normal; }
   }
   /* Cap detail hovercards */
-  .weekly-cap-hovercard,
-  .daily-cap-hovercard {
+  .weekly-cap-hovercard {
     background: linear-gradient(135deg, rgba(10, 14, 26, 0.99), rgba(17, 24, 39, 0.99));
     border: 1px solid var(--color-border);
     border-top: 3px solid var(--color-oyster-blue);
@@ -5484,14 +5404,12 @@
 
   .fare-hovercard.interactable,
   .weekly-cap-hovercard.interactable,
-  .daily-cap-hovercard.interactable,
   .warning-hovercard.interactable,
   .odd-period-hovercard.interactable {
     pointer-events: auto !important;
   }
 
-  .weekly-cap-hovercard::after,
-  .daily-cap-hovercard::after {
+  .weekly-cap-hovercard::after {
     content: '';
     position: absolute;
     top: 100%;
@@ -5502,30 +5420,69 @@
     border-color: rgba(17, 24, 39, 0.99) transparent transparent transparent;
   }
 
-  .daily-cap-hovercard {
-    width: 380px;
-    max-width: calc(100vw - 24px);
-    max-height: min(620px, calc(100vh - 32px));
-    overflow-y: auto;
-    scrollbar-gutter: stable;
+  .day-details-dialog {
+    width: min(440px, calc(100% - 24px));
+    max-height: calc(100dvh - 24px);
+    margin: auto;
+    padding: 0;
+    overflow: hidden;
+    border: 1px solid var(--color-border-accent);
+    border-radius: 12px;
+    background: var(--color-bg-secondary);
+    color: var(--color-text-primary);
+    box-shadow: 0 12px 35px -8px rgb(0 0 0 / 70%);
   }
 
-  .daily-cap-hovercard.below::after {
-    top: auto;
-    bottom: 100%;
-    border-color: transparent transparent rgba(17, 24, 39, 0.99) transparent;
-  }
-
-  .daily-hovercard-heading {
+  .day-details-dialog[open] {
     display: flex;
     flex-direction: column;
-    gap: 0.18rem;
   }
 
-  .daily-hovercard-date {
-    color: var(--color-text-secondary);
-    font-size: 0.72rem;
-    font-weight: 500;
+  .day-details-dialog::backdrop {
+    background: rgb(0 0 0 / 55%);
+  }
+
+  .day-details-header,
+  .daily-section-heading,
+  .day-details-actions {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+  }
+
+  .day-details-header {
+    padding: 0.6rem 1rem;
+    border-bottom: 1px solid var(--color-border);
+  }
+
+  .day-details-header h2 {
+    font-size: 1rem;
+    font-weight: 700;
+  }
+
+  .day-details-body {
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 1rem;
+  }
+
+  .day-details-body h3 {
+    font-size: 0.9rem;
+    font-weight: 700;
+  }
+
+  .day-details-dialog button,
+  .calendar-month-button,
+  .calendar-nav .mobile-layout-add-btn {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .day-details-actions {
+    justify-content: flex-start;
+    margin-top: 1rem;
   }
 
   .daily-spend-summary {
@@ -5637,21 +5594,12 @@
   }
 
   .daily-journeys-heading {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
     margin-bottom: 0.45rem;
-    color: var(--color-text-muted);
-    font-size: 0.65rem;
-    text-transform: uppercase;
-    letter-spacing: 0.02em;
   }
 
   .daily-journey-list {
     display: flex;
     flex-direction: column;
-    max-height: 190px;
-    overflow-y: auto;
     border-top: 1px solid rgba(255, 255, 255, 0.06);
   }
 
@@ -6287,9 +6235,6 @@
     font-size: 0.65rem;
     color: var(--color-text-secondary);
     font-weight: 500;
-    text-decoration: underline;
-    text-underline-offset: 2px;
-    cursor: pointer;
   }
 
   .mini-cap-bar {
@@ -6910,7 +6855,7 @@
   }
 
   @media (max-width: 768px) {
-    .fare-hovercard, .weekly-cap-hovercard, .daily-cap-hovercard, .warning-hovercard, .odd-period-hovercard {
+    .fare-hovercard, .weekly-cap-hovercard, .warning-hovercard, .odd-period-hovercard {
       position: fixed !important;
       left: 50% !important;
       top: 50% !important;
@@ -6920,14 +6865,13 @@
       max-height: 85vh;
       overflow-y: auto;
     }
-    .fare-hovercard::after, .weekly-cap-hovercard::after, .daily-cap-hovercard::after, .warning-hovercard::after, .odd-period-hovercard::after {
+    .fare-hovercard::after, .weekly-cap-hovercard::after, .warning-hovercard::after, .odd-period-hovercard::after {
       display: none !important;
     }
   }
 
   /* Hide tooltip triangle arrow when pinned (centered modal popup) */
   .weekly-cap-hovercard.pinned::after,
-  .daily-cap-hovercard.pinned::after,
   .warning-hovercard.pinned::after,
   .odd-period-hovercard.pinned::after,
   .fare-hovercard.pinned::after {
@@ -7247,48 +7191,23 @@
   }
 
   .calendar-cell {
-    position: relative;
-  }
-
-  .clear-day-btn {
-    position: absolute;
-    top: 4px;
-    right: 4px;
-    width: 18px;
-    height: 18px;
-    border-radius: 50%;
-    background: rgba(239, 68, 68, 0.15);
-    border: 1px solid rgba(239, 68, 68, 0.3);
-    color: #f87171;
-    font-size: 0.55rem;
     display: flex;
-    align-items: center;
-    justify-content: center;
-    cursor: pointer;
-    opacity: 0;
-    transition: all 0.2s ease;
-    z-index: 5;
-    padding: 0;
-    line-height: 1;
+    flex-direction: column;
+    align-items: stretch;
+    text-align: left;
   }
 
-  .calendar-cell:hover .clear-day-btn {
-    opacity: 1;
+  .day-spend-details {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    padding: 3px 0;
+    color: var(--color-text-primary);
   }
 
-  .clear-day-btn:hover {
-    background: rgba(239, 68, 68, 0.35);
-    border-color: rgba(239, 68, 68, 0.6);
-    color: #ffffff;
-    box-shadow: 0 0 8px rgba(239, 68, 68, 0.4);
-    transform: scale(1.1);
-  }
-
-  .day-spend-details { display: flex; flex-direction: column; align-items: stretch; justify-content: center; gap: 5px; width: 100%; min-height: 32px; padding: 3px 0; border: 0; border-radius: 4px; background: transparent; color: var(--color-text-primary); font: inherit; cursor: pointer; text-align: left; }
   .day-spend-value { font-size: 0.72rem; font-weight: 650; line-height: 1.2; font-variant-numeric: tabular-nums; white-space: nowrap; }
   .day-spend-details .mini-cap-bar { width: 100%; margin-top: 0; flex-shrink: 0; }
   @media (max-width: 440px) { .day-spend-value { font-size: 0.65rem; } }
-  .day-spend-details:hover { background: var(--color-bg-glass-hover); }
 
   .mobile-layout-add-btn {
     display: none !important;

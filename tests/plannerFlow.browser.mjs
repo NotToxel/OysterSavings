@@ -18,8 +18,8 @@ async function enterJourneyDate(page, date) {
   await entry.press('Enter');
 }
 
-async function setup(returnPeak = 4.6, returnOffPeak = 3.7, selectTube = false, { oneOff = false, staleRailcardQuote = false } = {}) {
-  const context = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
+async function setup(returnPeak = 4.6, returnOffPeak = 3.7, selectTube = false, { oneOff = false, staleRailcardQuote = false, hasTouch = false } = {}) {
+  const context = await browser.newContext({ viewport: { width: 1440, height: 1000 }, hasTouch });
   const page = await context.newPage();
   await page.clock.setFixedTime(new Date(2026, 9, 17, 12));
   const errors = [];
@@ -83,7 +83,7 @@ async function savedRule(page) {
 }
 
 try {
-  const { page, errors, directions } = await setup();
+  const { page, errors, directions } = await setup(4.6, 3.7, false, { hasTouch: true });
   const total = page.locator('.estimated-total-row strong');
   await total.filter({ hasText: '£9.20' }).waitFor();
   assert.ok(directions.has('outbound') && directions.has('return'));
@@ -157,17 +157,30 @@ try {
     await spend.scrollIntoViewIfNeeded();
     await page.screenshot({ path: `${artifacts}/planner-cap-mobile.png` });
   }
-  await spend.press('Enter');
-  await page.locator('.daily-cap-hovercard.pinned').waitFor();
-  assert.equal(await page.getByRole('dialog', { name: 'Add travel routine or journey' }).count(), 0);
-  await page.getByRole('button', { name: 'Close tooltip', exact: true }).click({ position: { x: 2, y: 2 } });
-  const journeySummary = page.getByRole('dialog', { name: 'Journey summary', exact: true });
-  await page.locator('.day-journey-count').first().press('Enter');
-  await journeySummary.waitFor();
-  assert.equal(await page.getByRole('dialog', { name: 'Daily cap details', exact: true }).count(), 0);
-  await journeySummary.getByRole('button', { name: /Edit routine for/ }).last().click();
+  const day = page.locator('.calendar-cell.has-journeys').first();
+  const details = page.locator('dialog.day-details-dialog');
+  await day.locator('.day-number').tap();
+  await details.waitFor();
+  assert.ok(await details.getByRole('heading', { name: 'Daily cap details' }).isVisible());
+  assert.ok(await details.getByRole('heading', { name: /^Journey summary/ }).isVisible());
+  assert.equal(await details.locator('.daily-journey-item').count(), 2);
+  const closeDay = details.getByRole('button', { name: 'Close', exact: true });
+  assert.ok((await closeDay.boundingBox()).height >= 44);
+  assert.ok(await closeDay.evaluate(element => element === document.activeElement));
+  if (artifacts) await page.screenshot({ path: `${artifacts}/planner-day-details-mobile.png` });
+  await page.keyboard.press('Escape');
+  await details.waitFor({ state: 'hidden' });
+  assert.ok(await day.evaluate(element => element === document.activeElement));
+
+  await day.press('Space');
+  await details.getByRole('button', { name: 'Add journey', exact: true }).tap();
+  await page.getByRole('dialog', { name: 'Add travel routine or journey' }).waitFor();
+  await page.getByRole('button', { name: 'Close routine setup' }).click();
+
+  await day.press('Enter');
+  await details.getByRole('button', { name: /Edit routine for/ }).last().tap();
   await page.getByRole('dialog', { name: 'Edit travel routine' }).waitFor();
-  assert.equal(await journeySummary.count(), 0);
+  assert.ok(!(await details.isVisible()));
   await page.getByRole('button', { name: 'Close routine setup' }).click();
   for (const name of ['🚇 Journeys', '⚙️ Settings']) {
     await page.getByRole('button', { name, exact: true }).click();
