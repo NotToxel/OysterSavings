@@ -864,6 +864,46 @@
     }
   });
 
+  let activeStationOption = $state(-1);
+
+  async function handleStationOptionKey(
+    event: KeyboardEvent,
+    results: StationSearchResult[],
+    expanded: boolean,
+    setExpanded: (open: boolean) => void,
+    choose: (result: StationSearchResult) => void,
+  ) {
+    const input = event.currentTarget as HTMLInputElement;
+    if (event.key === 'Escape' && expanded) {
+      event.preventDefault();
+      event.stopPropagation();
+      setExpanded(false);
+      activeStationOption = -1;
+    } else if (results.length && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
+      event.preventDefault();
+      const step = event.key === 'ArrowDown' ? 1 : -1;
+      const index = expanded ? activeStationOption : -1;
+      activeStationOption = index < 0
+        ? (step > 0 ? 0 : results.length - 1)
+        : Math.max(0, Math.min(results.length - 1, index + step));
+      setExpanded(true);
+      await tick();
+      document.getElementById(`${input.id}-option-${activeStationOption}`)?.scrollIntoView({ block: 'nearest' });
+    } else if (event.key === 'Enter' && expanded && results.length) {
+      event.preventDefault();
+      choose(results[Math.max(0, activeStationOption)]);
+      await tick();
+      document.getElementById(input.id)?.focus();
+    }
+  }
+
+  function selectSidebarHomeStation(result: StationSearchResult) {
+    defaultHomeStation = { key: result.key, info: result.info };
+    sidebarHomeQuery = result.info.name;
+    showSidebarHomeDropdown = false;
+    sidebarHomeResults = [];
+  }
+
   function handleSidebarHomeSearch(query: string) {
     sidebarHomeQuery = query;
     if (query.trim().length >= 1) {
@@ -3871,7 +3911,7 @@
         </p>
         <div class="date-inputs">
           <div class="default-settings-inputs">
-            <span class="setting-label" style="display: block; margin-bottom: 0.25rem;">Default Mode</span>
+            <span class="setting-label" style="display: block; margin-bottom: 0.25rem;" id="default-mode-label">Default Mode</span>
             {#if $globalAdvancedMode}
               <div class="segmented-control" style="margin-bottom: 0.5rem;">
                 <button
@@ -3898,7 +3938,7 @@
                 </button>
               </div>
             {:else}
-              <SelectField id="def-mode" bind:value={defMode} style="margin-bottom: 0.5rem;"
+              <SelectField id="def-mode" ariaLabelledby="default-mode-label" bind:value={defMode} style="margin-bottom: 0.5rem;"
                 options={[
                   { value: "underground", label: "Tube" },
                   { value: "national_rail", label: "National Rail" },
@@ -3975,54 +4015,41 @@
                 <label class="setting-label" for="sidebar-home-station">Home Station</label>
                 <div class="station-input-wrapper">
                   {#if defaultHomeStation && !showSidebarHomeDropdown}
-                    <div
-                      class="station-selected-display"
-                      onclick={() => {
-                        sidebarHomeQuery = defaultHomeStation?.info.name ?? '';
-                        showSidebarHomeDropdown = true;
-                        const el = document.getElementById('sidebar-home-station');
-                        if (el) el.focus();
-                      }}
-                      onkeydown={(e) => {
-                        if (e.key === 'Enter' || e.key === ' ') {
-                          sidebarHomeQuery = defaultHomeStation?.info.name ?? '';
-                          showSidebarHomeDropdown = true;
-                          const el = document.getElementById('sidebar-home-station');
-                          if (el) el.focus();
-                        }
-                      }}
-                      role="button"
-                      tabindex="-1"
-                    >
+                    <button type="button" class="station-selected-display" id="sidebar-home-station"
+                      aria-label={`Change station: ${defaultHomeStation.info.name}`}
+                      onclick={async () => {
+                        if (!defaultHomeStation) return;
+                        handleSidebarHomeSearch(defaultHomeStation.info.name);
+                        await tick();
+                        document.getElementById('sidebar-home-station')?.focus();
+                      }}>
                       <span class="station-display-name">{defaultHomeStation.info.name}</span>
                       <StationModeIcons modes={defaultHomeStation.info.modes} />
                       <span class="station-zone-badge small" style="color: {getZoneColor(defaultHomeStation.info.zone)}; border-color: {getZoneColor(defaultHomeStation.info.zone)}40; background: {getZoneColor(defaultHomeStation.info.zone)}15;"
                         >{formatZoneDisplay(defaultHomeStation.info)}</span
                       >
-                    </div>
+                    </button>
                   {:else}
                     <input
                       type="text"
                       class="input-field"
                       id="sidebar-home-station"
                       value={sidebarHomeQuery}
-                      oninput={(e) => handleSidebarHomeSearch(e.currentTarget.value)}
-                      onfocus={() => {
-                        if (sidebarHomeQuery.length >= 1)
-                          showSidebarHomeDropdown = true;
+                      role="combobox"
+                      aria-autocomplete="list"
+                      aria-expanded={showSidebarHomeDropdown && sidebarHomeResults.length > 0}
+                      aria-controls={showSidebarHomeDropdown && sidebarHomeResults.length > 0 ? 'sidebar-home-station-results' : undefined}
+                      aria-activedescendant={showSidebarHomeDropdown && sidebarHomeResults.length > 0 && sidebarHomeResults[activeStationOption] ? `sidebar-home-station-option-${activeStationOption}` : undefined}
+                      oninput={(event) => {
+                        activeStationOption = -1;
+                        handleSidebarHomeSearch(event.currentTarget.value);
                       }}
-                      onkeydown={(e) => {
-                        if (e.key === "Enter") {
-                          if (sidebarHomeResults.length > 0) {
-                            e.preventDefault();
-                            const result = sidebarHomeResults[0];
-                            defaultHomeStation = { key: result.key, info: result.info };
-                            sidebarHomeQuery = result.info.name;
-                            showSidebarHomeDropdown = false;
-                            sidebarHomeResults = [];
-                          }
-                        }
+                      onblur={(event) => {
+                        if (event.relatedTarget instanceof HTMLElement && event.relatedTarget.id === "sidebar-home-clear") return;
+                        activeStationOption = -1;
+                        showSidebarHomeDropdown = false;
                       }}
+                      onkeydown={(event) => handleStationOptionKey(event, sidebarHomeResults, showSidebarHomeDropdown && sidebarHomeResults.length > 0, (open) => showSidebarHomeDropdown = open, selectSidebarHomeStation)}
                       placeholder="Type a station name..."
                       autocomplete="off"
                     />
@@ -4030,12 +4057,17 @@
                       <button
                         type="button"
                         class="clear-input-btn"
+                        id="sidebar-home-clear"
+                        aria-label="Clear home station"
+                        onmousedown={(event) => event.preventDefault()}
                         style="position: absolute; right: 8px; top: 50%; transform: translateY(-50%); background: none; border: none; color: var(--color-text-muted); cursor: pointer; font-size: 0.8rem;"
                         onclick={() => {
                           defaultHomeStation = null;
                           sidebarHomeQuery = "";
                           sidebarHomeResults = [];
+                          activeStationOption = -1;
                           showSidebarHomeDropdown = false;
+                          document.getElementById("sidebar-home-station")?.focus();
                         }}
                       >
                         ✕
@@ -4045,17 +4077,21 @@
                 </div>
 
                 {#if showSidebarHomeDropdown && sidebarHomeResults.length > 0}
-                  <ul class="station-dropdown">
-                    {#each sidebarHomeResults as result}
-                      <li>
+                  <ul class="station-dropdown" id="sidebar-home-station-results" role="listbox" aria-label="Station suggestions">
+                    {#each sidebarHomeResults as result, index (result.key)}
+                      <li role="presentation">
                         <button
                           type="button"
                           class="station-option"
-                          onclick={() => {
-                            defaultHomeStation = { key: result.key, info: result.info };
-                            sidebarHomeQuery = result.info.name;
-                            showSidebarHomeDropdown = false;
-                            sidebarHomeResults = [];
+                          id={`sidebar-home-station-option-${index}`}
+                          role="option"
+                          tabindex="-1"
+                          aria-selected={index === activeStationOption}
+                          onmousedown={(event) => event.preventDefault()}
+                          onclick={async () => {
+                            selectSidebarHomeStation(result);
+                            await tick();
+                            document.getElementById('sidebar-home-station')?.focus();
                           }}
                         >
                           <span class="station-name">{result.info.name}</span>
@@ -4113,12 +4149,12 @@
             onchange={handleFareTypeChange}
             options={[
               { value: "none", label: "Adult / Contactless" },
+              { value: "railcard", label: "National Railcard / Gold Card" },
               { value: "student", label: "Apprentice / 18+ Student Oyster" },
               { value: "zip_11_15", label: "11-15 Zip Oyster Card" },
               { value: "zip_16_17", label: "16+ Zip Oyster Card" },
               { value: "jobcentre", label: "Jobcentre Plus Travel Discount" },
               { value: "disabled", label: "Disabled Persons Railcard" },
-              { value: "railcard", label: "National Railcard / Gold Card" },
             ]}
           />
         </div>
@@ -4396,7 +4432,14 @@
                 >
                 <div class="station-input-wrapper">
                   {#if selectedOriginStation && !showOriginDropdown}
-                    <div class="station-selected-display" onclick={() => { originStationQuery = selectedOriginStation?.info.name ?? ''; showOriginDropdown = false; const el = document.getElementById('modal-origin-station'); if (el) el.focus(); }} onkeydown={(e) => { if (e.key === 'Enter' || e.key === ' ') { originStationQuery = selectedOriginStation?.info.name ?? ''; showOriginDropdown = false; const el = document.getElementById('modal-origin-station'); if (el) el.focus(); } }} role="button" tabindex="-1">
+                    <button type="button" class="station-selected-display" id="modal-origin-station"
+                      aria-label={`Change station: ${selectedOriginStation.info.name}`}
+                      onclick={async () => {
+                        if (!selectedOriginStation) return;
+                        handleOriginSearch(selectedOriginStation.info.name);
+                        await tick();
+                        document.getElementById('modal-origin-station')?.focus();
+                      }}>
                       <span class="station-display-name">{selectedOriginStation.info.name}</span>
                       <StationModeIcons modes={selectedOriginStation.info.modes} />
                       {#if selectedOriginStation.info.outsideZone}
@@ -4410,26 +4453,27 @@
                         <span class="station-zone-badge small contactless-only-badge" style="color: #ef4444; border-color: rgba(239, 68, 68, 0.4); background: rgba(239, 68, 68, 0.15);"
                           >Contactless Only</span>
                       {/if}
-                    </div>
+                    </button>
                   {:else}
                     <input
                       type="text"
                       class="input-field"
                       id="modal-origin-station"
                       value={originStationQuery}
-                      oninput={(e) => handleOriginSearch(e.currentTarget.value)}
-                      onfocus={() => {
-                        if (originStationQuery.length >= 1)
-                          showOriginDropdown = true;
+                      role="combobox"
+                      aria-autocomplete="list"
+                      aria-expanded={showOriginDropdown && originStationResults.length > 0}
+                      aria-controls={showOriginDropdown && originStationResults.length > 0 ? 'modal-origin-station-results' : undefined}
+                      aria-activedescendant={showOriginDropdown && originStationResults.length > 0 && originStationResults[activeStationOption] ? `modal-origin-station-option-${activeStationOption}` : undefined}
+                      oninput={(event) => {
+                        activeStationOption = -1;
+                        handleOriginSearch(event.currentTarget.value);
                       }}
-                      onkeydown={(e) => {
-                        if (e.key === "Enter") {
-                          if (originStationResults.length > 0) {
-                            e.preventDefault();
-                            selectOriginStation(originStationResults[0]);
-                          }
-                        }
+                      onblur={() => {
+                        activeStationOption = -1;
+                        showOriginDropdown = false;
                       }}
+                      onkeydown={(event) => handleStationOptionKey(event, originStationResults, showOriginDropdown && originStationResults.length > 0, (open) => showOriginDropdown = open, selectOriginStation)}
                       placeholder="Type a station name..."
                       autocomplete="off"
                     />
@@ -4444,12 +4488,22 @@
                   {/if}
                 </div>
                 {#if showOriginDropdown && originStationResults.length > 0}
-                  <ul class="station-dropdown">
-                    {#each originStationResults as result}
-                      <li>
+                  <ul class="station-dropdown" id="modal-origin-station-results" role="listbox" aria-label="Station suggestions">
+                    {#each originStationResults as result, index (result.key)}
+                      <li role="presentation">
                         <button
+                          type="button"
                           class="station-option"
-                          onclick={() => selectOriginStation(result)}
+                          id={`modal-origin-station-option-${index}`}
+                          role="option"
+                          tabindex="-1"
+                          aria-selected={index === activeStationOption}
+                          onmousedown={(event) => event.preventDefault()}
+                          onclick={async () => {
+                            selectOriginStation(result);
+                            await tick();
+                            document.getElementById('modal-origin-station')?.focus();
+                          }}
                         >
                           <span class="station-name">{result.info.name}</span>
                           <span class="station-option-meta">
@@ -4496,7 +4550,14 @@
                 >
                 <div class="station-input-wrapper">
                   {#if selectedDestStation && !showDestDropdown}
-                    <div class="station-selected-display" onclick={() => { destStationQuery = selectedDestStation?.info.name ?? ''; showDestDropdown = false; const el = document.getElementById('modal-dest-station'); if (el) el.focus(); }} onkeydown={(e) => { if (e.key === 'Enter' || e.key === ' ') { destStationQuery = selectedDestStation?.info.name ?? ''; showDestDropdown = false; const el = document.getElementById('modal-dest-station'); if (el) el.focus(); } }} role="button" tabindex="-1">
+                    <button type="button" class="station-selected-display" id="modal-dest-station"
+                      aria-label={`Change station: ${selectedDestStation.info.name}`}
+                      onclick={async () => {
+                        if (!selectedDestStation) return;
+                        handleDestSearch(selectedDestStation.info.name);
+                        await tick();
+                        document.getElementById('modal-dest-station')?.focus();
+                      }}>
                       <span class="station-display-name">{selectedDestStation.info.name}</span>
                       <StationModeIcons modes={selectedDestStation.info.modes} />
                       {#if selectedDestStation.info.outsideZone}
@@ -4510,25 +4571,27 @@
                         <span class="station-zone-badge small contactless-only-badge" style="color: #ef4444; border-color: rgba(239, 68, 68, 0.4); background: rgba(239, 68, 68, 0.15);"
                           >Contactless Only</span>
                       {/if}
-                    </div>
+                    </button>
                   {:else}
                     <input
                       type="text"
                       class="input-field"
                       id="modal-dest-station"
                       value={destStationQuery}
-                      oninput={(e) => handleDestSearch(e.currentTarget.value)}
-                      onfocus={() => {
-                        if (destStationQuery.length >= 1) showDestDropdown = true;
+                      role="combobox"
+                      aria-autocomplete="list"
+                      aria-expanded={showDestDropdown && destStationResults.length > 0}
+                      aria-controls={showDestDropdown && destStationResults.length > 0 ? 'modal-dest-station-results' : undefined}
+                      aria-activedescendant={showDestDropdown && destStationResults.length > 0 && destStationResults[activeStationOption] ? `modal-dest-station-option-${activeStationOption}` : undefined}
+                      oninput={(event) => {
+                        activeStationOption = -1;
+                        handleDestSearch(event.currentTarget.value);
                       }}
-                      onkeydown={(e) => {
-                        if (e.key === "Enter") {
-                          if (destStationResults.length > 0) {
-                            e.preventDefault();
-                            selectDestStation(destStationResults[0]);
-                          }
-                        }
+                      onblur={() => {
+                        activeStationOption = -1;
+                        showDestDropdown = false;
                       }}
+                      onkeydown={(event) => handleStationOptionKey(event, destStationResults, showDestDropdown && destStationResults.length > 0, (open) => showDestDropdown = open, selectDestStation)}
                       placeholder="Type a station name..."
                       autocomplete="off"
                     />
@@ -4543,12 +4606,22 @@
                   {/if}
                 </div>
                 {#if showDestDropdown && destStationResults.length > 0}
-                  <ul class="station-dropdown">
-                    {#each destStationResults as result}
-                      <li>
+                  <ul class="station-dropdown" id="modal-dest-station-results" role="listbox" aria-label="Station suggestions">
+                    {#each destStationResults as result, index (result.key)}
+                      <li role="presentation">
                         <button
+                          type="button"
                           class="station-option"
-                          onclick={() => selectDestStation(result)}
+                          id={`modal-dest-station-option-${index}`}
+                          role="option"
+                          tabindex="-1"
+                          aria-selected={index === activeStationOption}
+                          onmousedown={(event) => event.preventDefault()}
+                          onclick={async () => {
+                            selectDestStation(result);
+                            await tick();
+                            document.getElementById('modal-dest-station')?.focus();
+                          }}
                         >
                           <span class="station-name">{result.info.name}</span>
                           <span class="station-option-meta">
@@ -6383,6 +6456,7 @@
   }
 
   .station-option {
+    min-height: 44px;
     display: flex;
     align-items: center;
     gap: 0.5rem;
@@ -6397,7 +6471,8 @@
     transition: background 0.15s ease;
   }
 
-  .station-option:hover {
+  .station-option:hover,
+  .station-option[aria-selected="true"] {
     background: rgba(0, 159, 227, 0.12);
   }
 

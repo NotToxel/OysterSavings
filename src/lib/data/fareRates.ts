@@ -596,6 +596,13 @@ export const FARE_TYPES: Record<FareType, FareTypeInfo> = {
     cost1Year: 0,
     cost3Year: 0,
   },
+  'railcard': {
+    name: 'National Railcard / Gold Card',
+    discount: 1 / 3,
+    appliesToPeak: false,
+    cost1Year: 30,
+    cost3Year: 70,
+  },
   'student': {
     name: 'Apprentice / 18+ Student Oyster',
     discount: 0,
@@ -630,13 +637,6 @@ export const FARE_TYPES: Record<FareType, FareTypeInfo> = {
     appliesToPeak: true,
     cost1Year: 20,
     cost3Year: 54,
-  },
-  'railcard': {
-    name: 'National Railcard / Gold Card',
-    discount: 1 / 3,
-    appliesToPeak: false,
-    cost1Year: 30,
-    cost3Year: 70,
   },
 };
 

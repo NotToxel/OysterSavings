@@ -7,8 +7,7 @@ const baseUrl = process.env.OYSTER_TEST_URL ?? 'http://localhost:5173/';
 const artifacts = process.env.OYSTER_TEST_ARTIFACT_DIR;
 
 async function chooseOption(page, id, label) {
-  await page.locator(`#${id}`).click();
-  await page.locator(`#${id}-list`).getByRole('option', { name: label, exact: true }).click();
+  await page.locator(`#${id}`).selectOption({ label });
 }
 
 async function enterJourneyDate(page, date) {
@@ -70,6 +69,8 @@ async function setup(returnPeak = 4.6, returnOffPeak = 3.7, selectTube = false, 
     await page.getByRole('button', { name: 'Set up my commute', exact: true }).click();
   }
   await page.locator('#modal-origin-station').fill('Barnes');
+  await page.locator('#modal-origin-station').press('ArrowDown');
+  assert.equal(await page.locator('#modal-origin-station').getAttribute('aria-activedescendant'), 'modal-origin-station-option-0');
   await page.locator('#modal-origin-station').press('Enter');
   await page.locator('#modal-dest-station').fill(selectTube ? 'Waterloo' : 'London Waterloo');
   await page.locator('#modal-dest-station').press('Enter');
@@ -110,6 +111,39 @@ try {
   assert.equal(await page.locator('.planning-period').isVisible(), false);
   assert.ok(await page.locator('.planning-period-desktop').isVisible());
   assert.ok(await page.locator('.planning-period-desktop #plan-start').isVisible());
+  assert.equal(await page.locator('#sel-fare-type option').nth(1).textContent(), 'National Railcard / Gold Card');
+
+  for (const viewport of [{ width: 1440, height: 1000 }, { width: 360, height: 640 }]) {
+    await page.setViewportSize(viewport);
+    const dateTrigger = page.locator(viewport.width < 400 ? '#mobile-plan-start' : '#plan-start');
+    if (viewport.width < 400) await page.locator('.planning-period summary').click();
+    await dateTrigger.click();
+    const calendar = page.getByRole('dialog', { name: /start/i });
+    await calendar.getByRole('grid').waitFor();
+    const bounds = await calendar.boundingBox();
+    assert.ok(bounds.x >= 0 && bounds.x + bounds.width <= viewport.width);
+    await calendar.getByRole('button', { name: 'Next month' }).click();
+    await calendar.locator('.period-toggle').click();
+    const month = calendar.getByRole('combobox', { name: 'Month' });
+    const year = calendar.getByRole('combobox', { name: 'Year' });
+    const previousMonth = await month.inputValue();
+    const options = await month.locator('option').evaluateAll(options => options.map(option => option.value));
+    const otherMonth = options.find(value => value !== previousMonth);
+    await month.selectOption(otherMonth);
+    assert.equal(await month.inputValue(), otherMonth);
+    const previousYear = await year.inputValue();
+    const otherYear = await year.locator('option').evaluateAll((options, previous) =>
+      options.find(option => option.value !== previous).value, previousYear);
+    await year.selectOption(otherYear);
+    assert.equal(await year.inputValue(), otherYear);
+    await calendar.locator('.calendar-day[tabindex="0"]').press('PageUp');
+    assert.equal(await calendar.locator('.calendar-day:focus').count(), 1);
+    await page.keyboard.press('Escape');
+    await calendar.waitFor({ state: 'hidden' });
+    assert.ok(await dateTrigger.evaluate(element => element === document.activeElement));
+  }
+  await page.setViewportSize({ width: 1440, height: 1000 });
+
   const comparison = page.locator('.student-comparison-card');
   const compareOptions = comparison.getByRole('button', { name: 'Compare options', exact: true });
   const comparisonRows = comparison.locator('tbody tr');
@@ -334,7 +368,7 @@ try {
   assert.equal(await reverseMoreExpensive.page.getByRole('button', { name: 'Use original' }).count(), 0);
   assert.equal(await reverseMoreExpensive.page.locator('.estimated-total-row strong').innerText(), '£13.20');
 
-  await correctedPage.goto(baseUrl);
+  await correctedPage.goto(baseUrl, { waitUntil: 'networkidle' });
   await correctedPage.setViewportSize({ width: 390, height: 844 });
   await correctedPage.getByText('Check a single fare', { exact: true }).click();
   const from = correctedPage.getByRole('combobox', { name: 'From' });
